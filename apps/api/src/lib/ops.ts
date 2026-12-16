@@ -33,9 +33,54 @@ export const opsBodySchema = z.object({ ops: z.array(opSchema).min(1).max(200) }
 
 const gone = (what: string) => new ProblemError(404, 'not_found', `${what} not found in this project`);
 
+export interface OpsContext {
+  workspaceId: string;
+  plan: string;
+  soundTier: 'limited' | 'core' | 'full';
+}
+
+const TIER_RANK = { limited: 0, core: 1, full: 2 } as const;
+const PLAN_RANK: Record<string, number> = { trial: 0, starter: 1, creator: 2, studio: 3 };
+
 /** Applies ops in order inside the caller's transaction. Returns ids created by add ops, keyed by op index. */
-export async function applyOps(tx: Tx, projectId: string, ops: TimelineOp[]): Promise<Record<number, string>> {
+export async function applyOps(tx: Tx, projectId: string, ops: TimelineOp[], ctx: OpsContext): Promise<Record<number, string>> {
   const created: Record<number, string> = {};
+
+  // Anything a clip, track or scene points at must be this workspace's, or library content the plan includes.
+  const assertRef = async (kind: string, refId: string | null | undefined) => {
+    if (!refId) return;
+    if (kind === 'sfx' || kind === 'bed' || kind === 'music') {
+      const { rows } = await tx.query<{ tier: keyof typeof TIER_RANK; workspace_id: string | null }>(
+        'SELECT tier, workspace_id FROM sound_items WHERE id = $1',
+        [refId],
+      );
+      const s = rows[0];
+      if (!s || (s.workspace_id && s.workspace_id !== ctx.workspaceId)) throw gone('Sound');
+      if (!s.workspace_id && TIER_RANK[s.tier] > TIER_RANK[ctx.soundTier]) {
+        throw new ProblemError(402, 'feature_not_in_plan', 'That sound is in a bigger plan’s library', { feature: 'sound_library', upgrade_to: s.tier === 'full' ? 'creator' : 'starter' });
+      }
+    } else if (kind === 'performance') {
+      const { rowCount } = await tx.query(
+        'SELECT 1 FROM performances p JOIN recordings r ON r.id = p.recording_id WHERE p.id = $1 AND r.workspace_id = $2',
+        [refId, ctx.workspaceId],
+      );
+      if (rowCount !== 1) throw gone('Performance');
+    } else {
+      throw new ProblemError(400, 'validation_failed', `A ${kind} clip doesn't take ref_id`);
+    }
+  };
+  const assertBackground = async (bgId: string | null | undefined) => {
+    if (!bgId) return;
+    const { rows } = await tx.query<{ workspace_id: string | null; min_plan: string | null; status: string }>(
+      'SELECT workspace_id, min_plan, status FROM backgrounds WHERE id = $1',
+      [bgId],
+    );
+    const b = rows[0];
+    if (!b || (b.workspace_id && b.workspace_id !== ctx.workspaceId) || b.status !== 'ready') throw gone('Background');
+    if (!b.workspace_id && b.min_plan && (PLAN_RANK[b.min_plan] ?? 99) > (PLAN_RANK[ctx.plan] ?? 0)) {
+      throw new ProblemError(402, 'feature_not_in_plan', 'That background is in a bigger plan', { feature: 'background_pack', upgrade_to: b.min_plan });
+    }
+  };
 
   // Every id an op names must belong to this project.
   const sceneOk = async (id: string) =>
@@ -60,6 +105,7 @@ export async function applyOps(tx: Tx, projectId: string, ops: TimelineOp[]): Pr
       case 'clip.add': {
         if (!(await trackOk(op.track_id))) throw gone('Track');
         await assertUnlocked(op.track_id);
+        await assertRef(op.clip.kind, op.clip.ref_id);
         const { rows } = await tx.query<{ id: string }>(
           `INSERT INTO clips (track_id, start_ms, duration_ms, kind, ref_id, params) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
           [op.track_id, op.clip.start_ms, op.clip.duration_ms, op.clip.kind, op.clip.ref_id ?? null, op.clip.params ?? {}],
@@ -98,6 +144,10 @@ export async function applyOps(tx: Tx, projectId: string, ops: TimelineOp[]): Pr
       case 'track.add': {
         if (!(await sceneOk(op.scene_id))) throw gone('Scene');
         if (op.kind === 'character' && !op.character_id) throw new ProblemError(400, 'validation_failed', 'A character track needs character_id');
+        if (op.character_id) {
+          const { rowCount } = await tx.query('SELECT 1 FROM characters WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL', [op.character_id, ctx.workspaceId]);
+          if (rowCount !== 1) throw gone('Character');
+        }
         const { rows } = await tx.query<{ id: string }>(
           `INSERT INTO tracks (scene_id, kind, character_id, position)
            VALUES ($1, $2, $3, (SELECT COALESCE(max(position), -1) + 1 FROM tracks WHERE scene_id = $1)) RETURNING id`,
@@ -115,6 +165,7 @@ export async function applyOps(tx: Tx, projectId: string, ops: TimelineOp[]): Pr
         break;
       }
       case 'scene.add': {
+        await assertBackground(op.background_id);
         const { rows } = await tx.query<{ id: string }>(
           `INSERT INTO scenes (project_id, position, name, background_id, duration_ms)
            VALUES ($1, (SELECT COALESCE(max(position), -1) + 1 FROM scenes WHERE project_id = $1), $2, $3, COALESCE($4, 5000)) RETURNING id`,
@@ -126,6 +177,7 @@ export async function applyOps(tx: Tx, projectId: string, ops: TimelineOp[]): Pr
       }
       case 'scene.update': {
         if (!(await sceneOk(op.scene_id))) throw gone('Scene');
+        await assertBackground(op.background_id);
         await tx.query(
           `UPDATE scenes SET name = COALESCE($2, name), lighting = COALESCE($3, lighting), duration_ms = COALESCE($4, duration_ms),
                   background_id = CASE WHEN $5 THEN $6::uuid ELSE background_id END

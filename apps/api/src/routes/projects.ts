@@ -141,7 +141,8 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
       if (String(ifMatch).replace(/"/g, '') !== String(current)) {
         throw new ProblemError(409, 'revision_conflict', 'The project changed since you loaded it', { revision: Number(current) });
       }
-      const created = await applyOps(tx, req.params.id, ops);
+      const ent = await getEntitlements(tx, auth.workspaceId);
+      const created = await applyOps(tx, req.params.id, ops, { workspaceId: auth.workspaceId, plan: ent.plan, soundTier: ent.sound_tier });
       const next = await tx.query<{ revision: string }>(
         'UPDATE projects SET revision = revision + 1, updated_at = now() WHERE id = $1 RETURNING revision',
         [req.params.id],

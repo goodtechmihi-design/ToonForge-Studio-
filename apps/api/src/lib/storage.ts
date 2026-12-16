@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { config } from '../config.js';
@@ -27,5 +28,34 @@ export function createFakeStorage(): Storage {
   return {
     presignPut: async (key) => `https://storage.test/put/${key}`,
     presignGet: async (key) => `https://storage.test/get/${key}`,
+  };
+}
+
+/**
+ * Local-disk storage for development without S3 (STORAGE=local). The API serves
+ * the files itself at /v1/local-files with short-lived HMAC-signed URLs, so the
+ * browser flow (presigned PUT, signed GET) is the same as with S3. Refused in production.
+ */
+export interface LocalStorage extends Storage {
+  root: string;
+  verify(key: string, method: 'GET' | 'PUT', exp: string, sig: string): boolean;
+}
+
+export function createLocalStorage(root: string, publicBase: string, secret: string): LocalStorage {
+  const sign = (key: string, method: string, exp: number) => createHmac('sha256', secret).update(`${method}\n${key}\n${exp}`).digest('hex');
+  const url = (key: string, method: 'GET' | 'PUT', seconds: number) => {
+    const exp = Math.floor(Date.now() / 1000) + seconds;
+    return `${publicBase}/v1/local-files/${key.split('/').map(encodeURIComponent).join('/')}?m=${method}&exp=${exp}&sig=${sign(key, method, exp)}`;
+  };
+  return {
+    root,
+    presignPut: async (key) => url(key, 'PUT', 900),
+    presignGet: async (key, seconds = 3600) => url(key, 'GET', seconds),
+    verify: (key, method, exp, sig) => {
+      if (!/^\d+$/.test(exp) || Number(exp) < Date.now() / 1000) return false;
+      const want = Buffer.from(sign(key, method, Number(exp)));
+      const got = Buffer.from(sig);
+      return want.length === got.length && timingSafeEqual(want, got);
+    },
   };
 }

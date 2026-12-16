@@ -182,7 +182,7 @@ export const characterRoutes: FastifyPluginAsync = async (app) => {
     const auth = await requireAuth(db, req);
     await load(auth.workspaceId, req.params.id);
     const { rows } = await db.query(
-      `SELECT r.id, r.version, r.template, r.views, r.visemes, r.approved_at, r.rig_asset_id,
+      `SELECT r.id, r.version, r.template, r.views, r.visemes, r.approved_at, r.rig_asset_id, r.anchors,
               COALESCE(json_agg(json_build_object('kind', s.kind, 'asset_id', s.asset_id)) FILTER (WHERE s.id IS NOT NULL), '[]') AS sheets
          FROM character_rigs r LEFT JOIN character_sheets s ON s.rig_id = r.id
         WHERE r.id = $1 AND r.character_id = $2 GROUP BY r.id`,

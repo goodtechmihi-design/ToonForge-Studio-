@@ -139,3 +139,13 @@ def test_sfx_suggest_job_writes_and_replaces_clips(env):
     assert run_once(conn, ["sfx_suggest"])
     n = conn.execute("SELECT count(*) FROM clips c JOIN tracks t ON t.id = c.track_id WHERE t.scene_id = %s AND c.auto_source = 'sfx_suggest'", (scene,)).fetchone()[0]
     assert n == len(clips)
+
+
+def test_sketch_provider_sheets_cut_like_real_ones():
+    from toonforge_workers.figures import cut_figures
+    from toonforge_workers.imagegen import ImageRequest
+    from toonforge_workers.imagegen.sketch import SketchProvider
+    from toonforge_workers.style import turnaround_prompt
+
+    png = SketchProvider().generate(ImageRequest(prompt=turnaround_prompt(), n=1, width=1536, height=1024))[0]
+    assert cut_figures(png, 4) is not None

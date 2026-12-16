@@ -10,3 +10,6 @@ ALTER TABLE backgrounds ALTER COLUMN image_asset_id DROP NOT NULL;
 ALTER TABLE backgrounds ADD CONSTRAINT backgrounds_ready_has_image CHECK (status <> 'ready' OR image_asset_id IS NOT NULL);
 CREATE INDEX ON backgrounds (workspace_id, created_at DESC);
 CREATE INDEX ON sound_items (type, tier);
+
+-- Lip-sync mouth positions on the rig's sprites, set in Rig Review (defaults come from the body type).
+ALTER TABLE character_rigs ADD COLUMN anchors jsonb;
