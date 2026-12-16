@@ -62,7 +62,7 @@ export default function CharacterStudio() {
   return (
     <main className="wrap" style={{ maxWidth: 1200 }}>
       <p><Link href="/cast">← Cast</Link></p>
-      <h1 style={{ fontSize: 28 }}>{character?.name ?? 'Character'} <span className="muted" style={{ fontSize: 16 }}>Describe mode</span></h1>
+      <h1 style={{ fontSize: 28 }}>{character?.name ?? 'Character'} <span className="muted" style={{ fontSize: 16 }}>Describe mode · <Link href={`/cast/${id}/draw`}>Draw instead</Link></span></h1>
       {message && <p className="banner" role="alert">{message}</p>}
       <div style={{ display: 'grid', gridTemplateColumns: '360px 1fr', gap: 24 }}>
         <aside>

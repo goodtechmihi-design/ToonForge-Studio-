@@ -88,3 +88,25 @@ def test_unconfigured_provider_fails_without_retry(env, monkeypatch):
     job = conn.execute("SELECT status, attempts, error FROM jobs WHERE input->>'design_id' = %s", (design,)).fetchone()
     assert job[0] == "failed" and job[1] == 1 and "not implemented" in job[2]
     assert conn.execute("SELECT status FROM character_designs WHERE id = %s", (design,)).fetchone()[0] == "failed"
+
+
+def test_draw_mode_sends_sketch_as_reference(env):
+    conn, ws, char, provider, root = env
+    services.get().storage.put("ws/sketch.png", b"\x89PNGsketch", "image/png")
+    sketch = conn.execute(
+        """INSERT INTO assets (workspace_id, kind, storage_key, mime, origin, license_id, uploaded)
+           VALUES (%s, 'image', 'ws/sketch.png', 'image/png', 'user_drawn', 'user_owned', true) RETURNING id""",
+        (ws,),
+    ).fetchone()[0]
+    design = conn.execute(
+        "INSERT INTO character_designs (character_id, mode, sketch_asset_id, status) VALUES (%s, 'draw', %s, 'queued') RETURNING id",
+        (char, sketch),
+    ).fetchone()[0]
+    conn.execute(
+        "INSERT INTO jobs (workspace_id, type, input, priority) VALUES (%s, 'char_generate', %s, 0)",
+        (ws, Jsonb({"design_id": str(design), "character_id": char, "options": 4})),
+    )
+    conn.commit()
+    run_once(conn, ["char_generate"])
+    assert provider.requests[-1].reference_png == b"\x89PNGsketch"
+    assert conn.execute("SELECT status FROM character_designs WHERE id = %s", (design,)).fetchone()[0] == "ready"

@@ -28,6 +28,7 @@ jobs:
       - run: pnpm --filter @toonforge/shared build
       - run: pnpm -r typecheck
       - run: pnpm --filter @toonforge/api test
+      - run: pnpm --filter @toonforge/web test
       - run: pnpm --filter @toonforge/web build
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
