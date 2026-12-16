@@ -12,6 +12,7 @@ from typing import Any, Callable
 import psycopg
 
 from .queue import Job
+from . import characters
 
 
 class NotAvailableYet(Exception):
@@ -59,7 +60,7 @@ def _not_yet(milestone: str) -> Handler:
 
 HANDLERS: dict[str, Handler] = {
     "moderate": moderate,
-    "char_generate": _not_yet("M1"),
+    "char_generate": characters.generate,
     "char_rig": _not_yet("M1"),
     "bg_generate": _not_yet("M3"),
     "audio_clean": _not_yet("M2"),

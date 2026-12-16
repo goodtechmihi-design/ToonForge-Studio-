@@ -10,7 +10,9 @@ import time
 import psycopg
 
 from . import queue
+from .characters import DesignError
 from .handlers import HANDLERS, NotAvailableYet, PermanentError, on_final_failure
+from .imagegen import ProviderNotConfigured
 
 log = logging.getLogger("toonforge.worker")
 
@@ -27,7 +29,7 @@ def run_once(conn: psycopg.Connection, types: list[str]) -> bool:
         output = handler(conn, job)
         queue.succeed(conn, job, output)
         log.info("job %s %s succeeded", job.type, job.id)
-    except (NotAvailableYet, PermanentError) as err:
+    except (NotAvailableYet, PermanentError, DesignError, ProviderNotConfigured) as err:
         conn.rollback()
         queue.fail(conn, job, str(err), retryable=False)
         on_final_failure(conn, job)

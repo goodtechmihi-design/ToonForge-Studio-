@@ -13,6 +13,7 @@ import { characterRoutes } from './routes/characters.js';
 import { projectRoutes } from './routes/projects.js';
 import { jobRoutes } from './routes/jobs.js';
 import { billingRoutes } from './routes/billing.js';
+import { assetRoutes } from './routes/assets.js';
 
 export interface AppDeps {
   db: Db;
@@ -47,6 +48,7 @@ export async function buildApp(deps: AppDeps, opts: { logger?: boolean } = {}): 
       await v1.register(projectRoutes);
       await v1.register(jobRoutes);
       await v1.register(billingRoutes);
+      await v1.register(assetRoutes);
     },
     { prefix: '/v1' },
   );

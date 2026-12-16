@@ -171,3 +171,20 @@ describe('exports', () => {
     expect(res.json()).toMatchObject({ code: 'quota_exhausted', remaining: 600, needed: 660 });
   });
 });
+
+describe('assets', () => {
+  it('signs URLs only for the owner workspace', async () => {
+    const a = await signup(app);
+    const b = await signup(app);
+    const asset = await db.query<{ id: string }>(
+      `INSERT INTO assets (workspace_id, kind, storage_key, mime, origin, license_id, uploaded)
+       VALUES ($1, 'image', 'ws/x/a.png', 'image/png', 'ai_generated', 'user_owned', true) RETURNING id`,
+      [a.workspaceId],
+    );
+    const id = asset.rows[0]!.id;
+    const ok = await a.call('GET', `/v1/assets/${id}/url`);
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().url).toContain('ws/x/a.png');
+    expect((await b.call('GET', `/v1/assets/${id}/url`)).statusCode).toBe(404);
+  });
+});
