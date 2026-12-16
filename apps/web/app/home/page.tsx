@@ -64,6 +64,7 @@ export default function Home() {
           <button className="btn" onClick={() => create('short')}>New short (9:16)</button>
           <button className="btn secondary" onClick={() => create('long')}>New long (16:9)</button>
           <Link className="btn secondary" href="/cast">Cast</Link>
+          <Link className="btn secondary" href="/settings/billing">Plan</Link>
         </div>
       </header>
 
@@ -77,7 +78,7 @@ export default function Home() {
         </section>
       )}
       {ent && (ent.status === 'expired' || ent.status === 'canceled') && (
-        <p className="banner">Your plan has ended. Choose a plan to keep creating.</p>
+        <p className="banner">Your plan has ended. <Link href="/settings/billing">Choose a plan</Link> to keep creating.</p>
       )}
 
       <h2>Continue</h2>
@@ -93,6 +94,7 @@ export default function Home() {
               <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
                 <Link className="btn" href={`/projects/${p.id}/edit`}>Open editor</Link>
                 <Link className="btn secondary" href={`/projects/${p.id}/record`}>Record voices</Link>
+                <Link className="btn secondary" href={`/projects/${p.id}/export`}>Export</Link>
               </div>
             </article>
           ))}

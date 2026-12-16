@@ -10,3 +10,4 @@ coverage/
 *.egg-info/
 *.tsbuildinfo
 .storage/
+.stripe-webhook-secret

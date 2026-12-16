@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { EXPORT_PRESETS, type ExportPreset } from '@toonforge/shared';
 import { withTx, type Tx } from '../db.js';
 import { requireAuth } from '../lib/auth.js';
-import { assertCanExport, getEntitlements } from '../lib/entitlements.js';
+import { assertCanExport, currentUsagePeriod, getEntitlements } from '../lib/entitlements.js';
 import { enqueueJob } from '../lib/jobs.js';
 import { applyOps, createDefaultTracks, opsBodySchema } from '../lib/ops.js';
 import { ProblemError, notFound } from '../lib/problem.js';
@@ -185,6 +185,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
     const doc = await loadProjectDoc(db, req.params.id);
     const durationMs = (doc.scenes as { duration_ms: number }[]).reduce((sum, s) => sum + s.duration_ms, 0);
     const seconds = Math.ceil(durationMs / 1000);
+    if (seconds === 0) throw new ProblemError(400, 'validation_failed', 'Add a scene before exporting');
     const result = await withTx(db, async (tx) => {
       await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [auth.workspaceId]);
       const ent = await getEntitlements(tx, auth.workspaceId);
@@ -206,28 +207,59 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
          RETURNING id, preset, aspect, height, watermark, duration_ms, seconds_charged, status`,
         [req.params.id, snap.rows[0]!.id, body.preset, project.aspect, body.height, watermark, durationMs, seconds, job.id],
       );
-      const period = await tx.query<{ current_period_start: Date }>(
-        'SELECT current_period_start FROM subscriptions WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT 1',
-        [auth.workspaceId],
-      );
       await tx.query(
         `INSERT INTO usage_ledger (workspace_id, meter, delta, reason, ref_id, period_start) VALUES ($1, 'export_seconds', $2, 'export', $3, $4)`,
-        [auth.workspaceId, -seconds, exp.rows[0].id, period.rows[0]!.current_period_start],
+        [auth.workspaceId, -seconds, exp.rows[0].id, await currentUsagePeriod(tx, auth.workspaceId)],
       );
       return { export: exp.rows[0], job };
     });
     return reply.status(202).send(result);
   });
 
-  app.get('/exports', async (req) => {
+  app.get<{ Querystring: { project_id?: string } }>('/exports', async (req) => {
     const auth = await requireAuth(db, req);
+    const projectId = req.query.project_id && /^[0-9a-f-]{36}$/i.test(req.query.project_id) ? req.query.project_id : null;
     const { rows } = await db.query(
-      `SELECT e.id, e.project_id, p.title, e.preset, e.aspect, e.height, e.watermark, e.duration_ms, e.status, e.created_at
-         FROM exports e JOIN projects p ON p.id = e.project_id
-        WHERE p.workspace_id = $1 ORDER BY e.created_at DESC LIMIT 100`,
-      [auth.workspaceId],
+      `SELECT e.id, e.project_id, p.title, e.preset, e.aspect, e.height, e.watermark, e.duration_ms, e.seconds_charged, e.status,
+              e.job_id, COALESCE(j.progress, 0) AS progress, e.created_at
+         FROM exports e JOIN projects p ON p.id = e.project_id LEFT JOIN jobs j ON j.id = e.job_id
+        WHERE p.workspace_id = $1 AND ($2::uuid IS NULL OR e.project_id = $2)
+        ORDER BY e.created_at DESC LIMIT 100`,
+      [auth.workspaceId, projectId],
     );
     return { items: rows };
+  });
+
+  /** Stops an export. A queued one is refunded here; a rendering one is refunded by the renderer when it stops. */
+  app.post<{ Params: { id: string } }>('/exports/:id/cancel', async (req) => {
+    const auth = await requireAuth(db, req);
+    return withTx(db, async (tx) => {
+      const { rows } = await tx.query<{ id: string; job_id: string; status: string; seconds_charged: number }>(
+        `SELECT e.id, e.job_id, e.status, e.seconds_charged FROM exports e JOIN projects p ON p.id = e.project_id
+          WHERE e.id = $1 AND p.workspace_id = $2 FOR UPDATE OF e`,
+        [req.params.id, auth.workspaceId],
+      );
+      const exp = rows[0];
+      if (!exp) throw notFound('Export');
+      if (exp.status !== 'queued' && exp.status !== 'rendering') throw new ProblemError(409, 'validation_failed', 'This export has already finished');
+      const job = await tx.query<{ was: string }>(
+        `UPDATE jobs SET status = 'canceled', finished_at = now() FROM (SELECT status AS was FROM jobs WHERE id = $1 FOR UPDATE) old
+          WHERE id = $1 AND status IN ('queued','running') RETURNING old.was`,
+        [exp.job_id],
+      );
+      if (job.rows[0]?.was !== 'running') {
+        await tx.query(`UPDATE exports SET status = 'canceled' WHERE id = $1`, [exp.id]);
+        await tx.query(
+          `INSERT INTO usage_ledger (workspace_id, meter, delta, reason, ref_id, period_start)
+           SELECT workspace_id, 'export_seconds', $1, 'refund_failed_render', ref_id, period_start
+             FROM usage_ledger WHERE ref_id = $2 AND reason = 'export' LIMIT 1
+           ON CONFLICT (ref_id) WHERE reason = 'refund_failed_render' DO NOTHING`,
+          [exp.seconds_charged, exp.id],
+        );
+        return { export: { id: exp.id, status: 'canceled' } };
+      }
+      return { export: { id: exp.id, status: 'canceling' } };
+    });
   });
 
   app.get<{ Params: { id: string } }>('/exports/:id/download', async (req) => {

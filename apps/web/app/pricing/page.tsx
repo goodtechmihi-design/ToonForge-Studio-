@@ -36,6 +36,7 @@ export default async function Pricing() {
               <li>{p.sound_tier === 'full' ? 'Full SFX and music library' : p.sound_tier === 'core' ? 'Core SFX library' : 'Limited SFX'}</li>
               {p.features.ai_voices ? <li>Licensed AI voices</li> : null}
             </ul>
+            {p.id !== 'trial' && <Link className="btn secondary" href={`/settings/billing?plan=${p.id}`}>Choose {p.name}</Link>}
           </section>
         ))}
         <section className="card" aria-labelledby="plan-studio">

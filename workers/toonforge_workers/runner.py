@@ -1,4 +1,4 @@
-"""Worker loop: `toonforge-worker --types moderate,render`."""
+"""Worker loop: `toonforge-worker --types moderate,char_rig`. Render jobs are taken by the Node renderer (apps/renderer)."""
 from __future__ import annotations
 
 import argparse

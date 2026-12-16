@@ -14,19 +14,19 @@ Phase 1 is built milestone by milestone (M0 to M6, about 24 weeks in the plan).
 | M0 | Foundations: schema, API, auth, plans and limits, jobs, events, worker, web shell | Done |
 | M1 | Character creator: describe, basic draw, auto-rig, Rig Review | Done (live-tested on all 8 body types) |
 | M2 | Voice recorder and auto-acting (lip-sync, emotion, gestures) | Done (live-tested with Whisper) |
-| M3 | Backgrounds, SFX library, timeline editor | In review (needs a live image test) |
-| M4 | Rendering and Stripe billing | Billing API scaffolded; renderer not started |
+| M3 | Backgrounds, SFX library, timeline editor | Done |
+| M4 | Export to MP4 and Stripe billing | In review (needs Stripe test keys for a live checkout) |
 | M5 | Onboarding, accessibility, moderation | Not started |
 | M6 | Beta and launch | Not started |
 
-Job types whose pipeline is not built yet (generation, rigging, acting, rendering) fail with a clear
-"not available yet" error instead of returning placeholder results. A failed render refunds its export minutes.
+A failed or canceled export refunds its export minutes.
 
 ## Layout
 
 ```
 apps/api        Fastify + TypeScript REST API (/v1), Postgres, S3 presigned uploads, SSE job events, Stripe
 apps/web        Next.js web app
+apps/renderer   Export renderer (Node): draws every frame with the shared scene code, mixes audio, encodes MP4
 packages/shared Types shared by web and API (plans, jobs, problem codes, timeline ops)
 workers         Python workers; Postgres is the job queue (FOR UPDATE SKIP LOCKED)
 db/migrations   SQL schema, applied in order
@@ -46,6 +46,7 @@ pnpm db:migrate
 pnpm --filter @toonforge/api dev      # http://localhost:4000
 pnpm --filter @toonforge/web dev      # http://localhost:3000
 pip install -e './workers[dev]' && toonforge-worker
+pnpm --filter @toonforge/renderer dev # takes render jobs; needs ffmpeg on PATH
 ```
 
 Create the MinIO bucket `toonforge-assets` once at http://localhost:9001 (user `toonforge`, password `toonforge-secret`), and allow GET and PUT from `http://localhost:3000` in its CORS settings (the browser uploads drawings and reads rig manifests directly).
@@ -53,7 +54,7 @@ Create the MinIO bucket `toonforge-assets` once at http://localhost:9001 (user `
 Without an OpenAI key, run the worker with `IMAGE_PROVIDER=sketch` (simple drawn placeholder characters, sheets and
 rooms, so auto-rig, lip-sync and the editor preview all work) or `IMAGE_PROVIDER=fake` (flat colour cards, used by tests).
 
-No S3 either? Run the API with `STORAGE=local LOCAL_STORAGE_DIR=./.storage` and the worker with the same
+No S3 either? Run the API with `STORAGE=local LOCAL_STORAGE_DIR=./.storage` and the worker and renderer with the same
 `LOCAL_STORAGE_DIR`: the API then serves files itself behind signed URLs (development only).
 
 Seed the sound library (and, with an image provider, the preset backgrounds) once:
@@ -74,7 +75,29 @@ refuses clips that use sounds or preset backgrounds above the plan. **Auto sound
 characters say and do (a knock, a reveal, a punchline rimshot), an ambience bed for the setting and a scene-change sting;
 **Auto camera** opens wide, then cuts to whoever is talking, with close-ups on big emotions. Text-to-background runs the
 lookalike judge with a background prompt so recreations of a famous show's set are blocked. The preview draws frames
-with the shared scene evaluator (`packages/shared/src/scene.ts`), which the export renderer will reuse.
+with the shared scene evaluator (`packages/shared/src/scene.ts`) and frame drawer (`draw.ts`), which the export renderer reuses.
+
+## Export and billing (M4)
+
+**Export** (from the editor or the studio) renders the project at 720p, 1080p or 4K, as far as the plan allows, in the
+project's shape: 9:16 for Shorts, TikTok and Reels, 16:9 for YouTube. The renderer (`apps/renderer`) claims `render`
+jobs, draws every frame with the same scene code as the editor preview (so the export matches what you saw), mixes
+dialogue, effects, ambience and music with FFmpeg (ambience and music duck under speech), and encodes H.264/AAC MP4
+with fast start. Free Trial videos carry a small "Made with ToonForge" watermark. Export minutes are charged when the
+export starts and refunded if it fails or is canceled; yearly plans count minutes in monthly windows.
+
+Billing runs on Stripe Checkout and the Stripe customer portal (plan changes with proration, card updates, cancel at
+period end). Stripe's webhook drives the plan: events are applied once, in a transaction, and an older event arriving
+late never undoes a newer one. To set Stripe up (test mode first):
+
+```bash
+STRIPE_SECRET_KEY=sk_test_... WEB_ORIGIN=https://app.example.com \
+  pnpm --filter @toonforge/api stripe:setup -- --webhook-url https://api.example.com/v1/webhooks/stripe
+```
+
+It creates the Starter and Creator products with monthly and yearly prices, configures the portal, creates the
+webhook endpoint, prints the `STRIPE_PRICE_*` values and writes the webhook signing secret to a git-ignored file.
+For local testing, `stripe listen --forward-to localhost:4000/v1/webhooks/stripe` gives a signing secret too.
 
 ## Voice and auto-acting (M2)
 
@@ -92,6 +115,7 @@ there is no voice cloning, and directions asking for an impression of a real per
 ```bash
 createdb toonforge_test   # or let CI's Postgres service create it
 pnpm --filter @toonforge/api test     # API integration tests against a real database
+pnpm --filter @toonforge/renderer test # renderer tests (needs ffmpeg; uses the same test database)
 pytest -q workers/tests               # worker tests (run after the API tests have built the schema)
 ```
 

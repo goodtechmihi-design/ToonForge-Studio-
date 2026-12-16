@@ -369,6 +369,7 @@ export default function Editor() {
         </div>
         <nav style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <Link className="btn secondary" href={`/projects/${id}/record`}>Record voices</Link>
+          <Link className="btn" href={`/projects/${id}/export`}>Export video</Link>
           <button className="btn secondary" onClick={() => undo()} disabled={!history.past.length} aria-label="Undo (Ctrl+Z)">Undo</button>
           <button className="btn secondary" onClick={() => redo()} disabled={!history.future.length} aria-label="Redo (Ctrl+Shift+Z)">Redo</button>
         </nav>

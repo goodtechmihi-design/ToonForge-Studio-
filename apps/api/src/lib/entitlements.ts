@@ -16,6 +16,7 @@ interface PlanRow {
 
 interface SubRow {
   plan_id: PlanId;
+  interval: 'month' | 'year' | 'trial';
   status: Entitlements['status'];
   current_period_start: Date;
   current_period_end: Date;
@@ -26,15 +27,42 @@ const UPGRADE: Record<PlanId, PlanId | null> = { trial: 'starter', starter: 'cre
 /** The workspace's current subscription, treating a lapsed trial as expired. */
 async function currentSubscription(q: Querier, workspaceId: string): Promise<SubRow> {
   const { rows } = await q.query<SubRow>(
-    `SELECT plan_id, status, current_period_start, current_period_end
+    // A live paid subscription wins over the trial row and over older, ended subscriptions.
+    `SELECT plan_id, status, interval, current_period_start, current_period_end
        FROM subscriptions WHERE workspace_id = $1
-      ORDER BY created_at DESC LIMIT 1`,
+      ORDER BY (provider_subscription_id IS NOT NULL AND status IN ('active','trialing','past_due')) DESC, created_at DESC
+      LIMIT 1`,
     [workspaceId],
   );
   const sub = rows[0];
   if (!sub) throw new ProblemError(402, 'feature_not_in_plan', 'No active plan', { upgrade_to: 'starter' });
   if (sub.status === 'trialing' && sub.current_period_end < new Date()) sub.status = 'expired';
   return sub;
+}
+
+const addMonths = (d: Date, n: number) => {
+  const r = new Date(d);
+  const day = r.getUTCDate();
+  r.setUTCDate(1);
+  r.setUTCMonth(r.getUTCMonth() + n);
+  const last = new Date(Date.UTC(r.getUTCFullYear(), r.getUTCMonth() + 1, 0)).getUTCDate();
+  r.setUTCDate(Math.min(day, last));
+  return r;
+};
+
+/**
+ * Start of the window export minutes are counted in. Minutes are monthly on every plan,
+ * so a yearly subscription counts them in monthly windows from its period start.
+ */
+export function usagePeriodStart(sub: { interval: string; current_period_start: Date }, now = new Date()): Date {
+  if (sub.interval !== 'year') return sub.current_period_start;
+  let m = 0;
+  while (m < 12 && addMonths(sub.current_period_start, m + 1) <= now) m++;
+  return addMonths(sub.current_period_start, m);
+}
+
+export async function currentUsagePeriod(q: Querier, workspaceId: string): Promise<Date> {
+  return usagePeriodStart(await currentSubscription(q, workspaceId));
 }
 
 export async function getEntitlements(q: Querier, workspaceId: string): Promise<Entitlements> {
@@ -51,7 +79,7 @@ export async function getEntitlements(q: Querier, workspaceId: string): Promise<
     await q.query<{ used_secs: number }>(
       `SELECT COALESCE(-sum(delta), 0)::int AS used_secs FROM usage_ledger
         WHERE workspace_id = $1 AND meter = 'export_seconds' AND period_start = $2`,
-      [workspaceId, sub.current_period_start],
+      [workspaceId, usagePeriodStart(sub)],
     )
   ).rows as [{ used_secs: number }];
   return {

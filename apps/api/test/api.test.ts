@@ -164,6 +164,31 @@ describe('exports', () => {
     expect(ent.export_seconds_used).toBe(5);
   });
 
+  it('lists exports with progress and refunds a canceled queued export', async () => {
+    const u = await signup(app);
+    const p = (await u.call('POST', '/v1/projects', { title: 'Cancel me', form: 'short' })).json().project;
+    const ok = (await u.call('POST', `/v1/projects/${p.id}/exports`, { preset: 'shorts_tiktok_reels', height: 720 })).json();
+    const list = (await u.call('GET', `/v1/exports?project_id=${p.id}`)).json().items;
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ id: ok.export.id, status: 'queued', progress: 0, job_id: ok.job.id });
+    expect((await u.call('GET', '/v1/me/entitlements')).json().export_seconds_used).toBe(5);
+
+    const other = await signup(app);
+    expect((await other.call('POST', `/v1/exports/${ok.export.id}/cancel`)).statusCode).toBe(404);
+    const c = await u.call('POST', `/v1/exports/${ok.export.id}/cancel`);
+    expect(c.json().export.status).toBe('canceled');
+    expect((await u.call('GET', '/v1/me/entitlements')).json().export_seconds_used).toBe(0);
+    expect((await u.call('POST', `/v1/exports/${ok.export.id}/cancel`)).statusCode).toBe(409);
+    expect((await u.call('GET', `/v1/exports/${ok.export.id}/download`)).statusCode).toBe(409);
+  });
+
+  it('asks for a scene before exporting an empty project', async () => {
+    const u = await signup(app);
+    const p = (await u.call('POST', '/v1/projects', { title: 'Empty', form: 'short' })).json().project;
+    await u.call('POST', `/v1/projects/${p.id}/ops`, { ops: [{ op: 'scene.remove', scene_id: p.scenes[0].id }] }, { 'if-match': '0' });
+    expect((await u.call('POST', `/v1/projects/${p.id}/exports`, { preset: 'shorts_tiktok_reels', height: 720 })).statusCode).toBe(400);
+  });
+
   it('refuses an export larger than the remaining quota', async () => {
     const u = await signup(app);
     const p = (await u.call('POST', '/v1/projects', { title: 'Long', form: 'short' })).json().project;
