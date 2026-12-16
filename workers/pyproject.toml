@@ -1,0 +1,19 @@
+[project]
+name = "toonforge-workers"
+version = "0.1.0"
+description = "ToonForge Studio background workers: generation, rigging, acting, rendering"
+requires-python = ">=3.11"
+dependencies = ["psycopg[binary]>=3.2"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+toonforge-worker = "toonforge_workers.runner:main"
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["toonforge_workers*"]

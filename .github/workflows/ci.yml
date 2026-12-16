@@ -1,0 +1,35 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: toonforge
+          POSTGRES_PASSWORD: toonforge
+          POSTGRES_DB: toonforge_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U toonforge" --health-interval 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://toonforge:toonforge@localhost:5432/toonforge_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @toonforge/shared build
+      - run: pnpm -r typecheck
+      - run: pnpm --filter @toonforge/api test
+      - run: pnpm --filter @toonforge/web build
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -e './workers[dev]'
+      - run: pytest -q workers/tests
