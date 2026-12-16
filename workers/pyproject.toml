@@ -3,7 +3,7 @@ name = "toonforge-workers"
 version = "0.1.0"
 description = "ToonForge Studio background workers: generation, rigging, acting, rendering"
 requires-python = ">=3.11"
-dependencies = ["psycopg[binary]>=3.2", "boto3>=1.35", "pillow>=11"]
+dependencies = ["psycopg[binary]>=3.2", "boto3>=1.35", "pillow>=11", "numpy>=2", "pronouncing>=0.2"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]

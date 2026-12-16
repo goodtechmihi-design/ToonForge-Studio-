@@ -96,3 +96,4 @@ export const EXPORT_PRESETS = {
 } as const;
 export type ExportPreset = keyof typeof EXPORT_PRESETS;
 export * from './rig.js';
+export * from './voice.js';

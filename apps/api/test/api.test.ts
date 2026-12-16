@@ -62,6 +62,9 @@ describe('originality gate', () => {
 
   it('blocks real-person voice imitation', () => {
     expect(screenPrompt('a voice that sounds like Morgan Freeman').reason).toBe('imitates_real_person');
+    expect(screenPrompt('read it in the voice of Morgan Freeman').verdict).toBe('block');
+    expect(screenPrompt('do your best Morgan Freeman impression').verdict).toBe('block');
+    expect(screenPrompt('Gravelly voice, tired and grumpy').verdict).toBe('pass');
   });
 
   it('returns content_blocked without echoing the matched name, and logs it', async () => {
@@ -228,5 +231,99 @@ describe('body types', () => {
     expect(bad.statusCode).toBe(400);
     const patched = await u.call('PATCH', `/v1/characters/${girl.json().character.id}`, { body_type: 'teen_girl' });
     expect(patched.json().character.body_type).toBe('teen_girl');
+  });
+});
+
+describe('voice and acting', () => {
+  async function riggedCharacter(u: Awaited<ReturnType<typeof signup>>, name: string, approve = true) {
+    const c = (await u.call('POST', '/v1/characters', { name })).json().character;
+    if (!approve) return c.id as string;
+    const asset = await db.query<{ id: string }>(
+      `INSERT INTO assets (workspace_id, kind, storage_key, mime, origin, license_id, uploaded)
+       VALUES ($1, 'rig_json', 'k', 'application/json', 'ai_generated', 'user_owned', true) RETURNING id`,
+      [u.workspaceId],
+    );
+    const rig = await db.query<{ id: string }>(
+      `INSERT INTO character_rigs (character_id, version, template, rig_asset_id, views, visemes)
+       VALUES ($1, 1, 'tf_adult_v1', $2, '{front}', '{rest}') RETURNING id`,
+      [c.id, asset.rows[0]!.id],
+    );
+    await u.call('POST', `/v1/characters/${c.id}/rigs/${rig.rows[0]!.id}/approve`);
+    return c.id as string;
+  }
+
+  async function uploadedAudio(u: Awaited<ReturnType<typeof signup>>) {
+    const id = (await u.call('POST', '/v1/uploads', { mime: 'audio/webm', bytes: 1000 })).json().upload.id as string;
+    await u.call('POST', `/v1/uploads/${id}/complete`);
+    return id;
+  }
+
+  it('writes lines, adds takes with a voice preset, and queues the clean-up job', async () => {
+    const u = await signup(app);
+    const gus = await riggedCharacter(u, 'Gus');
+    const p = (await u.call('POST', '/v1/projects', { title: 'Lunch', form: 'short', template: 'skit' })).json().project;
+    const scene = (await u.call('GET', `/v1/projects/${p.id}`)).json().project.scenes[0].id;
+
+    const created = await u.call('POST', `/v1/projects/${p.id}/lines`, { text: 'Who ate my sandwich?', character_id: gus, scene_id: scene, direction: 'angry' });
+    expect(created.statusCode).toBe(201);
+    const line = created.json().line;
+    expect(line.position).toBe(0);
+    const doc = (await u.call('GET', `/v1/projects/${p.id}`)).json().project;
+    expect(doc.cast.map((c: { character_id: string }) => c.character_id)).toContain(gus);
+    expect(doc.lines).toHaveLength(1);
+
+    const asset = await uploadedAudio(u);
+    const take = await u.call('POST', `/v1/lines/${line.id}/recordings`, { asset_id: asset, voice_effect: { preset: 'squeaky', pitch: 2 } });
+    expect(take.statusCode).toBe(202);
+    expect(take.json().recording).toMatchObject({ take_number: 1, status: 'uploaded', voice_effect: { preset: 'squeaky', pitch: 2 } });
+    expect(take.json().job.type).toBe('audio_clean');
+    const take2 = (await u.call('POST', `/v1/lines/${line.id}/recordings`, { asset_id: await uploadedAudio(u) })).json();
+    expect(take2.recording.take_number).toBe(2);
+    expect((await u.call('GET', `/v1/lines/${line.id}/recordings`)).json().items).toHaveLength(2);
+
+    const sel = await u.call('POST', `/v1/lines/${line.id}/select`, { recording_id: take2.recording.id });
+    expect(sel.statusCode).toBe(200);
+
+    // Acting needs a processed take.
+    const early = await u.call('POST', `/v1/recordings/${take2.recording.id}/performances`, { intensity: 'extreme' });
+    expect(early.statusCode).toBe(409);
+    await db.query("UPDATE recordings SET status = 'ready' WHERE id = $1", [take2.recording.id]);
+    const perf = await u.call('POST', `/v1/recordings/${take2.recording.id}/performances`, { intensity: 'extreme' });
+    expect(perf.statusCode).toBe(202);
+    expect(perf.json().job.type).toBe('perform');
+
+    const react = await u.call('POST', `/v1/scenes/${scene}/reactions`);
+    expect(react.statusCode).toBe(202);
+    expect(react.json().job.type).toBe('reactions');
+
+    const del = await u.call('DELETE', `/v1/lines/${line.id}`);
+    expect(del.statusCode).toBe(204);
+  });
+
+  it('refuses lines for characters without an approved rig, unknown presets, and impression directions', async () => {
+    const u = await signup(app);
+    const draft = await riggedCharacter(u, 'Sketchy', false);
+    const ok = await riggedCharacter(u, 'Ready');
+    const p = (await u.call('POST', '/v1/projects', { title: 'X', form: 'short' })).json().project;
+    expect((await u.call('POST', `/v1/projects/${p.id}/lines`, { text: 'Hi', character_id: draft })).statusCode).toBe(409);
+    const blocked = await u.call('POST', `/v1/projects/${p.id}/lines`, { text: 'Hi', character_id: ok, direction: 'do it in the voice of Morgan Freeman' });
+    expect(blocked.statusCode).toBe(422);
+    expect(blocked.json().code).toBe('content_blocked');
+    const line = (await u.call('POST', `/v1/projects/${p.id}/lines`, { text: 'Hi', character_id: ok })).json().line;
+    const bad = await u.call('POST', `/v1/lines/${line.id}/recordings`, { asset_id: await uploadedAudio(u), voice_effect: { preset: 'celebrity' } });
+    expect(bad.statusCode).toBe(400);
+  });
+
+  it('keeps lines and takes private to the workspace', async () => {
+    const a = await signup(app);
+    const b = await signup(app);
+    const ch = await riggedCharacter(a, 'Mine');
+    const p = (await a.call('POST', '/v1/projects', { title: 'Mine', form: 'short' })).json().project;
+    const line = (await a.call('POST', `/v1/projects/${p.id}/lines`, { text: 'Hello', character_id: ch })).json().line;
+    expect((await b.call('GET', `/v1/projects/${p.id}/lines`)).statusCode).toBe(404);
+    expect((await b.call('POST', `/v1/lines/${line.id}/recordings`, { asset_id: await uploadedAudio(b) })).statusCode).toBe(404);
+    // b's character can't be cast into a's project via a's own line either
+    const theirs = await riggedCharacter(b, 'Theirs');
+    expect((await a.call('PATCH', `/v1/lines/${line.id}`, { character_id: theirs })).statusCode).toBe(404);
   });
 });

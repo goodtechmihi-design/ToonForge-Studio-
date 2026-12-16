@@ -14,6 +14,7 @@ import { projectRoutes } from './routes/projects.js';
 import { jobRoutes } from './routes/jobs.js';
 import { billingRoutes } from './routes/billing.js';
 import { assetRoutes } from './routes/assets.js';
+import { voiceRoutes } from './routes/voice.js';
 
 export interface AppDeps {
   db: Db;
@@ -49,6 +50,7 @@ export async function buildApp(deps: AppDeps, opts: { logger?: boolean } = {}): 
       await v1.register(jobRoutes);
       await v1.register(billingRoutes);
       await v1.register(assetRoutes);
+      await v1.register(voiceRoutes);
     },
     { prefix: '/v1' },
   );
