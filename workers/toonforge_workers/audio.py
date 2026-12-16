@@ -51,11 +51,17 @@ def effect_filters(effect: dict | None) -> list[str]:
     return filters
 
 
-def clean_chain(effect: dict | None, denoise: bool = True) -> str:
+def clean_chain(effect: dict | None, denoise: bool = True, duration_s: float | None = None) -> str:
     chain = ["highpass=f=70", "lowpass=f=12000"]
+    shifting = any(f.startswith("rubberband") for f in effect_filters(effect))
+    if shifting and duration_s:
+        # Pitch shifting can swallow the last few tens of ms; pad, then trim back to the take's length.
+        chain.append("apad=pad_dur=0.5")
     if denoise:
         chain.append("afftdn=nr=12:nf=-35")
     chain += effect_filters(effect)
+    if shifting and duration_s:
+        chain.append(f"atrim=end={duration_s:.3f}")
     chain.append("loudnorm=I=-16:TP=-1.5:LRA=11")
     return ",".join(chain)
 
@@ -71,7 +77,8 @@ def clean(raw: bytes, effect: dict | None, denoise: bool = True) -> bytes:
     with tempfile.TemporaryDirectory() as d:
         src, dst = Path(d, "in"), Path(d, "out.wav")
         src.write_bytes(raw)
-        ffmpeg(["-i", str(src), "-ac", "1", "-af", clean_chain(effect, denoise), "-ar", "48000", "-c:a", "pcm_s16le", str(dst)])
+        duration_s = len(decode(raw, 8000)) / 8000
+        ffmpeg(["-i", str(src), "-ac", "1", "-af", clean_chain(effect, denoise, duration_s), "-ar", "48000", "-c:a", "pcm_s16le", str(dst)])
         return dst.read_bytes()
 
 

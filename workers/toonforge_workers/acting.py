@@ -59,8 +59,19 @@ def emotion_from_direction(direction: str | None) -> str | None:
     return None
 
 
+POSITIVE = re.compile(r"\b(yay|woo+|love|great|awesome|amazing|thank|thanks|best|yes|hooray|congrat\w*|delicious|beautiful|perfect)\b", re.I)
+NEGATIVE_SAD = re.compile(r"\b(sorry|miss|alone|lonely|thought we|never mind|sad|hurt|lost|gone|wish)\b", re.I)
+FEAR = re.compile(r"\b(help|run|scared|afraid|what was that)\b", re.I)
+
+
 def emotion_from_voice(p: Prosody, text: str, words_per_sec: float) -> tuple[str, float]:
-    """Heuristic read of the voice: returns (emotion, confidence 0..1)."""
+    """Read of the line with no direction: returns (emotion, confidence 0..1).
+
+    Wording and punctuation carry most of the signal (shouted caps, "!", "...",
+    laughter, positive or sad words); the voice's energy, pitch range and pace
+    decide between close calls. Live tests showed loudness alone can't tell a
+    shout from excitement, so a bare loud line is never read as happy.
+    """
     t = text.lower()
     if re.search(r"\b(ha[\s,!.]*){2,}|\bhehe|\blol\b", t):
         return "laughing", 0.8
@@ -68,14 +79,20 @@ def emotion_from_voice(p: Prosody, text: str, words_per_sec: float) -> tuple[str
     energy = float(np.mean(voiced)) if voiced.size else 0.0
     spread = semitone_spread(p.pitch_hz)
     exclaim = text.count("!")
-    if energy > 0.55 and spread < 6 and (exclaim or energy > 0.65):
-        return "angry", min(1.0, 0.5 + energy / 2)
-    if energy > 0.45 and spread >= 6:
-        return "happy", min(1.0, 0.4 + spread / 20)
-    if energy < 0.3 and words_per_sec < 2.2 and voiced.size:
+    shouted = bool(re.search(r"\b[A-Z]{3,}\b", text))
+    positive = bool(POSITIVE.search(text))
+    if (shouted or exclaim >= 2) and not positive:
+        return "angry", min(1.0, 0.55 + energy / 3)
+    if positive and (exclaim or spread >= 6):
+        return "happy", min(1.0, 0.5 + spread / 30)
+    if FEAR.search(text) and exclaim:
+        return "scared", 0.5
+    if NEGATIVE_SAD.search(text) or ("..." in text or "\u2026" in text) and words_per_sec < 2.8:
         return "sad", 0.5
     if text.strip().endswith("?"):
         return "confused", 0.4
+    if positive:
+        return "happy", 0.4
     return "neutral", 0.3
 
 

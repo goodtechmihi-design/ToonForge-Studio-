@@ -10,7 +10,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from toonforge_workers import services
-from toonforge_workers.acting import emotion_from_direction, perform
+from toonforge_workers.acting import emotion_from_direction, emotion_from_voice, perform
 from toonforge_workers.audio import analyse, clean, decode, effect_filters
 from toonforge_workers.imagegen.fake import FakeProvider
 from toonforge_workers.originality import FakeJudge
@@ -57,6 +57,25 @@ def test_clean_applies_pitch_preset():
     assert 120 < med(base) < 165
     assert med(squeaky) > med(base) * 1.3  # +7 semitones is x1.5
     assert abs(base.duration_ms - 2600) < 60
+
+
+def test_pitch_shift_keeps_take_length():
+    raw = speechy_wav(seconds=2.4)
+    n = len(decode(raw))
+    for preset in ("deep", "squeaky", "kid"):
+        assert abs(len(decode(clean(raw, {"preset": preset}))) - n) <= 16  # within 1 ms
+
+
+def test_emotion_without_direction_uses_wording():
+    # Cases from the live test: a shouted line must not read as happy.
+    p = analyse(decode(speechy_wav()))
+    read = lambda text, wps=3.0: emotion_from_voice(p, text, wps)[0]
+    assert read("Who ate my sandwich? I labelled it! It had my NAME on it!") == "angry"
+    assert read("Ha ha, okay, it was me.") == "laughing"
+    assert read("I just... I really thought we were friends.", 2.5) == "sad"
+    assert read("We won! This is amazing!") == "happy"
+    assert read("Where are my keys?") == "confused"
+    assert read("The bus leaves at noon.") == "neutral"
 
 
 def test_phonemes_and_visemes():
