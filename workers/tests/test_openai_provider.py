@@ -61,3 +61,14 @@ def test_missing_key(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY")
     with pytest.raises(ProviderNotConfigured):
         OpenAIProvider(FakeTransport())
+
+
+def test_vision_judge_parses_verdict():
+    from toonforge_workers.originality import OpenAIVisionJudge
+
+    t = FakeTransport(200, {"output": [{"type": "message", "content": [{"type": "output_text", "text": '{"score": 0.82, "resembles": "X", "reason": "eyes"}'}]}]})
+    v = OpenAIVisionJudge(t).check(PNG, safety_id="ws")
+    url, body, _ = t.calls[0]
+    assert url.endswith("/responses")
+    assert body["input"][0]["content"][1]["image_url"].startswith("data:image/png;base64,")
+    assert (v.verdict, v.score, v.resembles) == ("block", 0.82, "X")

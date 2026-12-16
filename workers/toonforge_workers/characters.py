@@ -7,6 +7,7 @@ import psycopg
 
 from . import services
 from .imagegen import ImageRequest
+from .originality import record as record_check
 from .queue import Job
 from .style import character_prompt
 
@@ -45,13 +46,13 @@ def generate(conn: psycopg.Connection, job: Job) -> dict[str, Any]:
     svc = services.get()
     design_id = job.input["design_id"]
     design = conn.execute(
-        """SELECT d.mode, d.sketch_asset_id, c.workspace_id FROM character_designs d
+        """SELECT d.mode, d.sketch_asset_id, c.workspace_id, c.body_type FROM character_designs d
              JOIN characters c ON c.id = d.character_id WHERE d.id = %s""",
         (design_id,),
     ).fetchone()
     if design is None or str(design[2]) != job.workspace_id:
         raise DesignError("design not found")
-    mode, sketch_asset_id, _ = design
+    mode, sketch_asset_id, _, body_type = design
     conn.execute("UPDATE character_designs SET status = 'generating' WHERE id = %s", (design_id,))
     conn.commit()
 
@@ -67,24 +68,31 @@ def generate(conn: psycopg.Connection, job: Job) -> dict[str, Any]:
     reference = svc.storage.get(reference_key) if reference_key else None
 
     n = int(job.input.get("options", 4))
-    images = svc.images.generate(ImageRequest(prompt=character_prompt(base, refinements), n=n, reference_png=reference, safety_id=job.workspace_id))
+    images = svc.images.generate(ImageRequest(prompt=character_prompt(base, refinements, body_type), n=n, reference_png=reference, safety_id=job.workspace_id))
     if len(images) != n:
         raise DesignError(f"provider returned {len(images)} images, expected {n}")
 
+    judge = svc.lookalike()
     options = []
-    for idx, png in enumerate(images):
+    blocked = 0
+    for png in images:
+        verdict = judge.check(png, safety_id=job.workspace_id)
+        record_check(conn, job.workspace_id, "design", design_id, verdict)
+        if verdict.verdict == "block":
+            blocked += 1  # never stored, never shown
+            continue
+        idx = len(options)
         asset_id = conn.execute(
-            """INSERT INTO assets (workspace_id, kind, storage_key, mime, bytes, origin, license_id, uploaded)
-               VALUES (%s, 'image', '', 'image/png', %s, 'ai_generated', 'user_owned', true) RETURNING id""",
-            (job.workspace_id, len(png)),
+            """INSERT INTO assets (workspace_id, kind, storage_key, mime, bytes, origin, license_id, uploaded, moderation)
+               VALUES (%s, 'image', '', 'image/png', %s, 'ai_generated', 'user_owned', true, %s) RETURNING id""",
+            (job.workspace_id, len(png), "flagged" if verdict.verdict == "review" else "pending"),
         ).fetchone()[0]
         key = f"ws/{job.workspace_id}/designs/{design_id}/{idx}.png"
         svc.storage.put(key, png, "image/png")
         conn.execute("UPDATE assets SET storage_key = %s WHERE id = %s", (key, asset_id))
         conn.execute("INSERT INTO design_options (design_id, idx, asset_id) VALUES (%s, %s, %s)", (design_id, idx, asset_id))
         options.append({"idx": idx, "asset_id": str(asset_id)})
-    # Output similarity (originality gate layer 2) is added with the real provider;
-    # until then generated options stay at moderation 'pending'.
-    conn.execute("UPDATE character_designs SET status = 'ready' WHERE id = %s", (design_id,))
+    status = "ready" if options else "blocked"
+    conn.execute("UPDATE character_designs SET status = %s WHERE id = %s", (status, design_id))
     conn.commit()
-    return {"design_id": design_id, "options": options, "provider": svc.images.name}
+    return {"design_id": design_id, "options": options, "blocked": blocked, "provider": svc.images.name}

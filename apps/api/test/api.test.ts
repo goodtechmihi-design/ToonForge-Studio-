@@ -218,3 +218,15 @@ describe('rigs', () => {
     expect(res.statusCode).toBe(409);
   });
 });
+
+describe('body types', () => {
+  it('creates characters of each body type and rejects unknown ones', async () => {
+    const u = await signup(app);
+    const girl = await u.call('POST', '/v1/characters', { name: 'Pip', body_type: 'girl' });
+    expect(girl.json().character.body_type).toBe('girl');
+    const bad = await u.call('POST', '/v1/characters', { name: 'X', body_type: 'dragon' });
+    expect(bad.statusCode).toBe(400);
+    const patched = await u.call('PATCH', `/v1/characters/${girl.json().character.id}`, { body_type: 'teen_girl' });
+    expect(patched.json().character.body_type).toBe('teen_girl');
+  });
+});

@@ -2,15 +2,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
+import { bodyType } from '@toonforge/shared';
 import { api, ApiError } from '@/lib/api';
 import { AssetImage } from '@/lib/AssetImage';
 import { useJobEvents } from '@/lib/useJobs';
 
 interface Option { idx: number; asset_id: string; selected: boolean }
 interface Design { id: string; prompt: string | null; status: string; options: Option[] }
-interface Character { id: string; name: string; status: string }
+interface Character { id: string; name: string; status: string; body_type: string }
 
-const TRAITS = ['in his 40s', 'round belly', 'tall and skinny', 'big glasses', 'messy hair', 'goofy grin', 'smug look', 'bright red shirt'];
+const TRAITS = ['tall and skinny', 'short and round', 'big glasses', 'curly hair', 'freckles', 'goofy grin', 'smug look', 'deadpan stare', 'teal hoodie', 'coral jacket'];
 
 export default function CharacterStudio() {
   const { id } = useParams<{ id: string }>();
@@ -71,6 +72,13 @@ export default function CharacterStudio() {
             <textarea id="prompt" value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={5} required minLength={3} maxLength={2000}
               placeholder="A tall, lazy dad in his 40s with a round belly, a 5 o'clock shadow, a green polo shirt, and a goofy grin"
               style={{ width: '100%', padding: 10, borderRadius: 8, border: '2px solid var(--line)', background: 'var(--panel)', color: 'var(--ink)', font: 'inherit' }} />
+            {character && (
+              <p style={{ fontSize: 13, margin: '6px 0' }}>
+                <span className="muted">{bodyType(character.body_type).label} · </span>
+                <button type="button" style={{ all: 'unset', cursor: 'pointer', textDecoration: 'underline' }}
+                  onClick={() => setPrompt(bodyType(character.body_type).example)}>Start from an example</button>
+              </p>
+            )}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '10px 0' }}>
               {TRAITS.map((t) => (
                 <button key={t} type="button" className="btn secondary" style={{ padding: '4px 10px', fontSize: 13 }}
@@ -89,9 +97,13 @@ export default function CharacterStudio() {
         </aside>
         <section aria-live="polite">
           {!current && <div className="card muted">Your 4 options will appear here.</div>}
-          {current && current.options.length === 0 && <div className="card">Drawing 4 options…</div>}
+          {current && current.options.length === 0 && current.status === 'blocked' && (
+            <div className="banner" role="alert">These came out too close to an existing character, so they were not kept. Try a more specific, original description.</div>
+          )}
+          {current && current.options.length === 0 && current.status !== 'blocked' && current.status !== 'failed' && <div className="card">Drawing 4 options…</div>}
           {current && current.options.length > 0 && (
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+              {current.options.length < 4 && <p className="muted" style={{ gridColumn: '1 / -1', margin: 0 }}>Some options were dropped because they looked too close to an existing character.</p>}
               {current.options.map((o) => (
                 <button key={o.idx} type="button" onClick={() => pick(o.idx)} className="card"
                   aria-pressed={o.selected} style={{ cursor: 'pointer', borderColor: o.selected ? 'var(--accent)' : undefined, borderWidth: o.selected ? 3 : 2 }}>

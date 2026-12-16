@@ -7,7 +7,7 @@ sprite, and writes a rig manifest the editor and renderer read:
   views:        front / three_quarter / profile / back full-body sprites
   expressions:  9 head sprites
   visemes:      12 mouth sprites for lip-sync
-  parts, bones: from the shared sitcom_biped_v1 template
+  parts, bones: from the shared template for the character's body type
 
 Skeletal limb animation (walk, run, sit cycles) needs part segmentation and
 is the next step after this; the manifest already carries the template's
@@ -23,17 +23,19 @@ import psycopg
 from PIL import Image
 
 from . import services
+from .figures import cut_figures
 from .imagegen import ImageRequest
+from .originality import record as record_check
 from .queue import Job
 from .style import (
     TURNAROUND_VIEWS,
+    template_for,
     VISEME_DESCRIPTIONS,
     expressions_prompt,
     mouths_prompt,
     turnaround_prompt,
 )
 
-TEMPLATE = "sitcom_biped_v1"
 EXPRESSIONS = ["happy", "sad", "angry", "shocked", "smug", "scared", "laughing", "crying", "confused"]
 VISEMES = ["rest", "AI", "E", "O", "U", "MBP", "FV", "L", "WQ", "CDGKNRSThYZ", "etc", "smile"]
 
@@ -72,7 +74,7 @@ def build_rig(conn: psycopg.Connection, job: Job) -> dict[str, Any]:
     character_id = job.input["character_id"]
     option_id = job.input["option_id"]
     row = conn.execute(
-        """SELECT a.storage_key FROM design_options o
+        """SELECT a.storage_key, c.body_type FROM design_options o
              JOIN character_designs d ON d.id = o.design_id
              JOIN characters c ON c.id = d.character_id
              JOIN assets a ON a.id = o.asset_id
@@ -82,6 +84,7 @@ def build_rig(conn: psycopg.Connection, job: Job) -> dict[str, Any]:
     if row is None:
         raise RigError("selected design option not found")
     reference = svc.storage.get(row[0])
+    template = template_for(row[1])
 
     def sheet(prompt: str, width: int, height: int) -> bytes:
         images = svc.images.generate(
@@ -89,8 +92,21 @@ def build_rig(conn: psycopg.Connection, job: Job) -> dict[str, Any]:
         )
         return images[0]
 
+    # Views are cut by detected figure bounds; one retry if the sheet does not separate cleanly.
+    turnaround = sheet(turnaround_prompt(), 1536, 1024)
+    view_pngs = cut_figures(turnaround, len(TURNAROUND_VIEWS))
+    if view_pngs is None:
+        turnaround = sheet(turnaround_prompt(), 1536, 1024)
+        view_pngs = cut_figures(turnaround, len(TURNAROUND_VIEWS))
+    if view_pngs is None:
+        raise RigError("the turnaround did not separate into 4 figures; try re-rigging")
+    verdict = svc.lookalike().check(view_pngs[0], safety_id=job.workspace_id)
+    record_check(conn, job.workspace_id, "character", character_id, verdict)
+    conn.commit()
+    if verdict.verdict == "block":
+        raise RigError("the rig came out too close to an existing character; pick another option or refine it")
     sheets = {
-        "turnaround": sheet(turnaround_prompt(), 1536, 1024),
+        "turnaround": turnaround,
         "expressions": sheet(expressions_prompt(EXPRESSIONS), 1024, 1024),
         "mouths": sheet(mouths_prompt(VISEMES, VISEME_DESCRIPTIONS), 1536, 1024),
     }
@@ -106,7 +122,7 @@ def build_rig(conn: psycopg.Connection, job: Job) -> dict[str, Any]:
     sheet_assets = {k: _store(conn, job.workspace_id, f"{base}/{k}.png", v, "image", "image/png") for k, v in sheets.items()}
     views = {
         name: _store(conn, job.workspace_id, f"{base}/views/{name}.png", png, "image", "image/png")
-        for name, png in zip(TURNAROUND_VIEWS, cut_grid(sheets["turnaround"], 4, 1))
+        for name, png in zip(TURNAROUND_VIEWS, view_pngs)
     }
     expressions = {
         name: _store(conn, job.workspace_id, f"{base}/expressions/{name}.png", png, "image", "image/png")
@@ -118,7 +134,7 @@ def build_rig(conn: psycopg.Connection, job: Job) -> dict[str, Any]:
     }
     manifest = {
         "format": "toonforge.rig/1",
-        "template": TEMPLATE,
+        "template": template,
         "kind": "replacement",
         "views": views,
         "expressions": expressions,
@@ -131,7 +147,7 @@ def build_rig(conn: psycopg.Connection, job: Job) -> dict[str, Any]:
     rig_id = conn.execute(
         """INSERT INTO character_rigs (character_id, version, template, source_option_id, rig_asset_id, views, visemes)
            VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-        (character_id, version, TEMPLATE, option_id, rig_asset, TURNAROUND_VIEWS, VISEMES),
+        (character_id, version, template, option_id, rig_asset, TURNAROUND_VIEWS, VISEMES),
     ).fetchone()[0]
     conn.execute(
         "INSERT INTO character_sheets (rig_id, kind, asset_id) VALUES (%s, 'turnaround', %s), (%s, 'expressions', %s)",

@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { RIG_PARTS } from '@toonforge/shared';
+import { bodyType, rigParts, type RigPart } from '@toonforge/shared';
 import { api, ApiError } from '@/lib/api';
 import { CANVAS_SIZE, History, floodFill, hexToRgba, mirrorX, strokeWidth } from '@/lib/drawing';
 
@@ -24,7 +24,11 @@ export default function DrawStudio() {
   const layers = useRef<Record<string, HTMLCanvasElement>>({});
   const history = useRef(new History<{ part: string; image: ImageData }>());
   const drag = useRef<{ x: number; y: number; snapshot: ImageData } | null>(null);
-  const [part, setPart] = useState(RIG_PARTS.find((p) => p.id === 'head')!.id);
+  const [RIG_PARTS, setParts] = useState<RigPart[]>(() => rigParts(bodyType('man')));
+  const [part, setPart] = useState('head');
+  useEffect(() => {
+    api<{ character: { body_type: string } }>(`/characters/${id}`).then((r) => setParts(rigParts(bodyType(r.character.body_type)))).catch(() => {});
+  }, [id]);
   const [tool, setTool] = useState<Tool>('brush');
   const [color, setColor] = useState('#1d1b16');
   const [size, setSize] = useState(8);
@@ -68,7 +72,7 @@ export default function DrawStudio() {
     for (const p of [...RIG_PARTS].sort((a, b) => a.z - b.z)) {
       if (!hidden[p.id] && layers.current[p.id]) ctx.drawImage(layers.current[p.id]!, 0, 0);
     }
-  }, [part, symmetry, hidden]);
+  }, [part, symmetry, hidden, RIG_PARTS]);
 
   useEffect(render, [render]);
 

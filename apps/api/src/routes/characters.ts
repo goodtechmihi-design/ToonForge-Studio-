@@ -12,10 +12,12 @@ const bio = z.object({
   catchphrases: z.array(z.string().max(200)).max(20).optional(),
   relationships: z.array(z.object({ character_id: z.string().uuid(), label: z.string().max(60) })).max(30).optional(),
 });
-const createBody = z.object({ name: z.string().min(1).max(80), bio: bio.optional() });
+const bodyTypeEnum = z.enum(['man', 'woman', 'young_man', 'young_woman', 'teen_boy', 'teen_girl', 'boy', 'girl']);
+const createBody = z.object({ name: z.string().min(1).max(80), bio: bio.optional(), body_type: bodyTypeEnum.default('man') });
 const patchBody = z.object({
   name: z.string().min(1).max(80).optional(),
   bio: bio.optional(),
+  body_type: bodyTypeEnum.optional(),
   default_voice: z.record(z.unknown()).nullable().optional(),
 });
 const designBody = z
@@ -29,7 +31,7 @@ const designBody = z
     message: 'describe needs a prompt; draw needs sketch_asset_id',
   });
 
-const COLS = 'id, name, status, bio, current_rig_id, default_voice, thumbnail_asset_id, created_at, updated_at';
+const COLS = 'id, name, status, body_type, bio, current_rig_id, default_voice, thumbnail_asset_id, created_at, updated_at';
 
 export const characterRoutes: FastifyPluginAsync = async (app) => {
   const { db } = app.deps;
@@ -56,8 +58,8 @@ export const characterRoutes: FastifyPluginAsync = async (app) => {
       await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [auth.workspaceId]);
       assertCanAddCharacter(await getEntitlements(tx, auth.workspaceId));
       const { rows } = await tx.query(
-        `INSERT INTO characters (workspace_id, name, bio) VALUES ($1, $2, $3) RETURNING ${COLS}`,
-        [auth.workspaceId, body.name, body.bio ?? {}],
+        `INSERT INTO characters (workspace_id, name, bio, body_type) VALUES ($1, $2, $3, $4) RETURNING ${COLS}`,
+        [auth.workspaceId, body.name, body.bio ?? {}, body.body_type],
       );
       return rows[0];
     });
@@ -75,9 +77,10 @@ export const characterRoutes: FastifyPluginAsync = async (app) => {
     await load(auth.workspaceId, req.params.id);
     const { rows } = await db.query(
       `UPDATE characters SET name = COALESCE($2, name), bio = COALESCE($3, bio),
-              default_voice = CASE WHEN $4 THEN $5::jsonb ELSE default_voice END, updated_at = now()
+              default_voice = CASE WHEN $4 THEN $5::jsonb ELSE default_voice END,
+              body_type = COALESCE($6, body_type), updated_at = now()
         WHERE id = $1 RETURNING ${COLS}`,
-      [req.params.id, body.name ?? null, body.bio ?? null, body.default_voice !== undefined, body.default_voice ?? null],
+      [req.params.id, body.name ?? null, body.bio ?? null, body.default_voice !== undefined, body.default_voice ?? null, body.body_type ?? null],
     );
     return { character: rows[0] };
   });
@@ -160,7 +163,7 @@ export const characterRoutes: FastifyPluginAsync = async (app) => {
     if (!rows[0]) throw new ProblemError(409, 'validation_failed', 'Pick a design option before building the rig');
     const job = await withTx(db, async (tx) => {
       await tx.query(`UPDATE characters SET status = 'rigging', updated_at = now() WHERE id = $1`, [req.params.id]);
-      return enqueueJob(tx, auth.workspaceId, 'char_rig', { character_id: req.params.id, option_id: rows[0]!.id, template: 'sitcom_biped_v1' });
+      return enqueueJob(tx, auth.workspaceId, 'char_rig', { character_id: req.params.id, option_id: rows[0]!.id });
     });
     return reply.status(202).send({ job });
   });

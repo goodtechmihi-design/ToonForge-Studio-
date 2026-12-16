@@ -7,6 +7,7 @@ from psycopg.types.json import Jsonb
 
 from toonforge_workers import services
 from toonforge_workers.imagegen.fake import FakeProvider
+from toonforge_workers.originality import FakeJudge, Verdict
 from toonforge_workers.runner import run_once
 from toonforge_workers.storage import LocalStorage
 from toonforge_workers.style import character_prompt
@@ -26,7 +27,7 @@ class RecordingProvider(FakeProvider):
 @pytest.fixture()
 def env(tmp_path):
     provider = RecordingProvider()
-    services.set_services(services.Services(storage=LocalStorage(tmp_path), images=provider))
+    services.set_services(services.Services(storage=LocalStorage(tmp_path), images=provider, judge=FakeJudge()))
     with psycopg.connect(URL) as conn:
         uid = conn.execute("INSERT INTO users (email, display_name) VALUES (%s, 'W') RETURNING id", (f"{uuid.uuid4()}@x.com",)).fetchone()[0]
         ws = conn.execute("INSERT INTO workspaces (name, owner_id) VALUES ('W', %s) RETURNING id", (uid,)).fetchone()[0]
@@ -63,7 +64,8 @@ def test_describe_creates_four_stored_options(env):
     assert all(r[2] == "ai_generated" and r[3] == "user_owned" for r in rows)
     assert all((root / r[1]).read_bytes().startswith(b"\x89PNG") for r in rows)
     assert "green polo shirt" in provider.requests[0].prompt
-    assert "bold clean black outlines" in provider.requests[0].prompt
+    assert "ToonForge house-style" in provider.requests[0].prompt
+    assert "must not resemble any existing cartoon" in provider.requests[0].prompt
 
 
 def test_refinement_uses_prompt_chain_and_selected_option(env):
@@ -75,7 +77,7 @@ def test_refinement_uses_prompt_chain_and_selected_option(env):
     queue_design(conn, ws, char, "make the nose bigger", parent=first)
     run_once(conn, ["char_generate"])
     req = provider.requests[-1]
-    assert req.prompt == character_prompt("a tall lazy dad", ["make the nose bigger"])
+    assert req.prompt == character_prompt("a tall lazy dad", ["make the nose bigger"], "man")
     assert req.reference_png is not None and req.reference_png.startswith(b"\x89PNG")
 
 
@@ -119,7 +121,15 @@ def test_auto_rig_cuts_sheets_into_a_manifest(env):
 
     conn, ws, char, provider, root = env
     # Fake sheets big enough to cut: 120 x 60.
-    provider.generate = lambda req: (provider.requests.append(req), [_png(120, 60, (200, 100, 50))] * req.n)[1]
+    from tests.test_figures import sheet
+
+    def gen(req):
+        provider.requests.append(req)
+        if "turnaround" in req.prompt:
+            return [sheet([(20, 120), (230, 330), (360, 520), (650, 760)])] * req.n
+        return [_png(120, 60, (200, 100, 50))] * req.n
+
+    provider.generate = gen
     design = queue_design(conn, ws, char, "a tall lazy dad")
     conn.execute("DELETE FROM jobs WHERE type = 'char_generate'")
     conn.commit()
@@ -147,7 +157,58 @@ def test_auto_rig_cuts_sheets_into_a_manifest(env):
     import io
 
     front_key = conn.execute("SELECT storage_key FROM assets WHERE id = %s", (manifest["views"]["front"],)).fetchone()[0]
-    assert Image.open(io.BytesIO((root / front_key).read_bytes())).size == (30, 60)
+    assert Image.open(io.BytesIO((root / front_key).read_bytes())).size[0] == 125
     assert all(r.reference_png for r in provider.requests[-3:])
     status, thumb = conn.execute("SELECT status, thumbnail_asset_id FROM characters WHERE id = %s", (char,)).fetchone()
     assert status == "draft" and str(thumb) == manifest["views"]["front"]
+
+
+
+class SequenceJudge:
+    name = "seq"
+
+    def __init__(self, scores):
+        self.scores = list(scores)
+
+    def check(self, png, safety_id=None):
+        from toonforge_workers.originality import classify
+
+        s = self.scores.pop(0)
+        return Verdict(classify(s), s, "t", "Some Show", self.name)
+
+
+def test_lookalikes_are_dropped_and_logged(env):
+    conn, ws, char, provider, _ = env
+    services.get().judge = SequenceJudge([0.1, 0.9, 0.5, 0.0])
+    design = queue_design(conn, ws, char, "a tall lazy dad")
+    run_once(conn, ["char_generate"])
+    rows = conn.execute(
+        "SELECT o.idx, a.moderation FROM design_options o JOIN assets a ON a.id = o.asset_id WHERE design_id = %s ORDER BY idx", (design,)
+    ).fetchall()
+    assert rows == [(0, "pending"), (1, "flagged"), (2, "pending")]
+    verdicts = [r[0] for r in conn.execute(
+        "SELECT verdict FROM moderation_checks WHERE subject_id = %s AND check_type = 'output_similarity' ORDER BY created_at, verdict", (design,)
+    ).fetchall()]
+    assert sorted(verdicts) == ["block", "pass", "pass", "review"]
+
+
+def test_all_lookalikes_blocks_the_design(env):
+    conn, ws, char, _, _ = env
+    services.get().judge = SequenceJudge([0.95] * 4)
+    design = queue_design(conn, ws, char, "a tall lazy dad")
+    run_once(conn, ["char_generate"])
+    assert conn.execute("SELECT status FROM character_designs WHERE id = %s", (design,)).fetchone()[0] == "blocked"
+    assert conn.execute("SELECT count(*) FROM design_options WHERE design_id = %s", (design,)).fetchone()[0] == 0
+
+
+def test_child_body_type_shapes_prompt_and_rig_template(env):
+    conn, ws, char, provider, _ = env
+    conn.execute("UPDATE characters SET body_type = 'girl' WHERE id = %s", (char,))
+    conn.commit()
+    queue_design(conn, ws, char, "a 6-year-old with puffy pigtails and a mustard raincoat")
+    run_once(conn, ["char_generate"])
+    prompt = provider.requests[-1].prompt
+    assert "a young girl around 7" in prompt and "age-appropriate" in prompt
+    from toonforge_workers.style import template_for
+
+    assert template_for("girl") == "tf_child_v1" and template_for(None) == "tf_adult_v1"
