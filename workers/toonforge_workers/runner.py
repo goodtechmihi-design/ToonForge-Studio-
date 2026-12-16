@@ -13,6 +13,7 @@ from . import queue
 from .characters import DesignError
 from .rigging import RigError
 from .voice import VoiceError
+from .backgrounds import BackgroundError
 from .audio import AudioError
 from .handlers import HANDLERS, NotAvailableYet, PermanentError, on_final_failure
 from .imagegen import ProviderNotConfigured
@@ -38,7 +39,7 @@ def run_once(conn: psycopg.Connection, types: list[str]) -> bool:
         if queue.fail(conn, job, str(err), retryable=err.retryable):
             on_final_failure(conn, job)
         log.warning("job %s %s provider error: %s", job.type, job.id, err)
-    except (NotAvailableYet, PermanentError, DesignError, RigError, VoiceError, AudioError, ProviderNotConfigured, ContentRefused) as err:
+    except (NotAvailableYet, PermanentError, DesignError, RigError, VoiceError, AudioError, BackgroundError, ProviderNotConfigured, ContentRefused) as err:
         conn.rollback()
         queue.fail(conn, job, str(err), retryable=False)
         on_final_failure(conn, job)

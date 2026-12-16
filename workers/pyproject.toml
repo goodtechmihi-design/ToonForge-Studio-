@@ -10,6 +10,7 @@ dev = ["pytest>=8"]
 
 [project.scripts]
 toonforge-worker = "toonforge_workers.runner:main"
+toonforge-seed-library = "toonforge_workers.library:main"
 
 [build-system]
 requires = ["setuptools>=69"]
