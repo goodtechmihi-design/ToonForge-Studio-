@@ -80,3 +80,33 @@ def cut_figures(png: bytes, count: int, pad: int = 12) -> list[bytes] | None:
         crop.save(buf, format="PNG")
         out.append(buf.getvalue())
     return out
+
+
+def crop_mouth(png: bytes, whole_head_ratio: float = 0.45) -> bytes:
+    """Turns a mouth-chart cell into a lip-sync sprite.
+
+    Image models often draw the whole head in every mouth-chart cell, and the head
+    drifts a little from cell to cell. When the drawing is head-sized, this crops
+    the mouth area by the head's own bounds (so drift doesn't matter) and feathers
+    it into a soft oval patch that sits over the face. A cell that is already just
+    a mouth is returned unchanged.
+    """
+    from PIL import ImageDraw, ImageFilter
+
+    img = Image.open(io.BytesIO(png)).convert("RGBA")
+    box = foreground_mask(img).getbbox()
+    if box is None:
+        return png
+    x0, y0, x1, y1 = box
+    hw, hh = x1 - x0, y1 - y0
+    if hh < img.height * whole_head_ratio:
+        return png
+    crop = img.crop((round(x0 + hw * 0.22), round(y0 + hh * 0.585), round(x0 + hw * 0.78), round(y0 + hh * 0.89)))
+    w, h = crop.size
+    oval = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(oval).ellipse([w * 0.06, h * 0.08, w * 0.94, h * 0.92], fill=255)
+    oval = oval.filter(ImageFilter.GaussianBlur(max(1, min(w, h) * 0.06)))
+    crop.putalpha(oval)
+    out = io.BytesIO()
+    crop.save(out, format="PNG")
+    return out.getvalue()
