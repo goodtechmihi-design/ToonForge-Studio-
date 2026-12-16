@@ -1,7 +1,6 @@
 """Image generation behind one interface, so the provider can be swapped.
 
-Pick a provider with IMAGE_PROVIDER. Only `fake` exists until a provider is
-chosen; it returns plainly labelled test images and must never run in
+Pick a provider with IMAGE_PROVIDER. Providers: `openai` (production) and `fake`, which returns plainly labelled test images and must never run in
 production (the worker refuses it when TOONFORGE_ENV=production).
 """
 from __future__ import annotations
@@ -19,6 +18,7 @@ class ImageRequest:
     height: int = 1024
     reference_png: bytes | None = None  # sketch (draw mode) or the option being refined
     seed: int | None = None
+    safety_id: str | None = None  # workspace id; hashed before it leaves the worker
 
 
 class ImageProvider(Protocol):
@@ -41,4 +41,8 @@ def provider_from_env() -> ImageProvider:
         from .fake import FakeProvider
 
         return FakeProvider()
+    if name == "openai":
+        from .openai_provider import OpenAIProvider
+
+        return OpenAIProvider()
     raise ProviderNotConfigured(f"image provider {name!r} is not implemented yet")

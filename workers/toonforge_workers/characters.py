@@ -67,7 +67,7 @@ def generate(conn: psycopg.Connection, job: Job) -> dict[str, Any]:
     reference = svc.storage.get(reference_key) if reference_key else None
 
     n = int(job.input.get("options", 4))
-    images = svc.images.generate(ImageRequest(prompt=character_prompt(base, refinements), n=n, reference_png=reference))
+    images = svc.images.generate(ImageRequest(prompt=character_prompt(base, refinements), n=n, reference_png=reference, safety_id=job.workspace_id))
     if len(images) != n:
         raise DesignError(f"provider returned {len(images)} images, expected {n}")
 
