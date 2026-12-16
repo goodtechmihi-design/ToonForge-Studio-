@@ -41,6 +41,12 @@ def provider_from_env() -> ImageProvider:
         from .fake import FakeProvider
 
         return FakeProvider()
+    if name == "sketch":
+        if os.environ.get("TOONFORGE_ENV") == "production":
+            raise ProviderNotConfigured("IMAGE_PROVIDER=sketch is not allowed in production")
+        from .sketch import SketchProvider
+
+        return SketchProvider()
     if name == "openai":
         from .openai_provider import OpenAIProvider
 

@@ -327,3 +327,120 @@ describe('voice and acting', () => {
     expect((await a.call('PATCH', `/v1/lines/${line.id}`, { character_id: theirs })).statusCode).toBe(404);
   });
 });
+
+describe('scenes, backgrounds and sounds', () => {
+  async function libraryAsset(kind: 'audio' | 'image') {
+    return (
+      await db.query<{ id: string }>(
+        `INSERT INTO assets (workspace_id, kind, storage_key, mime, origin, license_id, moderation, uploaded)
+         VALUES (NULL, $1, 'library/x', $2, 'library', 'tf_library_commercial', 'approved', true) RETURNING id`,
+        [kind, kind === 'audio' ? 'audio/wav' : 'image/png'],
+      )
+    ).rows[0]!.id;
+  }
+  async function sound(key: string, tier: string, type = 'sfx') {
+    return (
+      await db.query<{ id: string }>(
+        `INSERT INTO sound_items (key, type, category, name, tags, asset_id, duration_ms, tier, pack_id)
+         VALUES ($1, $2, 'comedy', $1, '{punchline}', $3, 1000, $4, 'test') ON CONFLICT (key) DO UPDATE SET tier = EXCLUDED.tier RETURNING id`,
+        [key, type, await libraryAsset('audio'), tier],
+      )
+    ).rows[0]!.id;
+  }
+
+  it('searches the sound library and locks sounds above the plan tier', async () => {
+    const u = await signup(app);
+    await sound('test_rimshot', 'limited');
+    await sound('test_gong', 'full');
+    const res = (await u.call('GET', '/v1/sounds?q=punchline')).json();
+    expect(res.tier).toBe('limited');
+    const byKey = Object.fromEntries(res.items.map((s: { key: string; locked: boolean }) => [s.key, s.locked]));
+    expect(byKey).toMatchObject({ test_rimshot: false, test_gong: true });
+  });
+
+  it('only lets clips use sounds in the plan and refs from the same workspace', async () => {
+    const u = await signup(app);
+    const ok = await sound('test_boing', 'limited');
+    const big = await sound('test_choir', 'full');
+    const p = (await u.call('POST', '/v1/projects', { title: 'S', form: 'short' })).json().project;
+    const sfx = p.scenes[0].tracks.find((t: { kind: string }) => t.kind === 'sfx').id;
+    const add = (ref: string, rev: number, kind = 'sfx') =>
+      u.call('POST', `/v1/projects/${p.id}/ops`, { ops: [{ op: 'clip.add', track_id: sfx, clip: { kind, start_ms: 0, duration_ms: 500, ref_id: ref } }] }, { 'if-match': String(rev) });
+    expect((await add(ok, p.revision)).statusCode).toBe(200);
+    const locked = await add(big, Number(p.revision) + 1);
+    expect(locked.statusCode).toBe(402);
+    expect(locked.json().code).toBe('feature_not_in_plan');
+    expect((await add('00000000-0000-0000-0000-000000000000', Number(p.revision) + 1, 'performance')).statusCode).toBe(404);
+    const other = await signup(app);
+    const theirChar = (await other.call('POST', '/v1/characters', { name: 'Not yours' })).json().character.id;
+    const track = await u.call('POST', `/v1/projects/${p.id}/ops`, { ops: [{ op: 'track.add', scene_id: p.scenes[0].id, kind: 'character', character_id: theirChar }] }, { 'if-match': String(Number(p.revision) + 1) });
+    expect(track.statusCode).toBe(404);
+  });
+
+  it('queues text-to-background, screens the prompt, and gates preset packs by plan', async () => {
+    const u = await signup(app);
+    const queued = await u.call('POST', '/v1/backgrounds', { prompt: 'a messy science lab with bubbling beakers', aspect: '9:16' });
+    expect(queued.statusCode).toBe(202);
+    expect(queued.json().job.type).toBe('bg_generate');
+    const blocked = await u.call('POST', '/v1/backgrounds', { prompt: 'the Simpsons living room', aspect: '16:9' });
+    expect(blocked.statusCode).toBe(422);
+
+    const img = await libraryAsset('image');
+    const preset = (
+      await db.query<{ id: string }>(
+        `INSERT INTO backgrounds (key, name, source, aspect, image_asset_id, tags, min_plan, status)
+         VALUES ('test_beach', 'Beach', 'preset', '16:9', $1, '{beach}', 'starter', 'ready') RETURNING id`,
+        [img],
+      )
+    ).rows[0]!.id;
+    const list = (await u.call('GET', '/v1/backgrounds?aspect=16:9')).json().items;
+    expect(list.find((b: { id: string }) => b.id === preset)).toMatchObject({ preset: true, locked: true });
+    const p = (await u.call('POST', '/v1/projects', { title: 'B', form: 'long' })).json().project;
+    const set = await u.call('POST', `/v1/projects/${p.id}/ops`, { ops: [{ op: 'scene.update', scene_id: p.scenes[0].id, background_id: preset }] }, { 'if-match': String(p.revision) });
+    expect(set.statusCode).toBe(402);
+    const pending = queued.json().background.id;
+    const notReady = await u.call('POST', `/v1/projects/${p.id}/ops`, { ops: [{ op: 'scene.update', scene_id: p.scenes[0].id, background_id: pending }] }, { 'if-match': String(p.revision) });
+    expect(notReady.statusCode).toBe(404);
+
+    const sug = await u.call('POST', `/v1/scenes/${p.scenes[0].id}/sfx-suggest`);
+    expect(sug.statusCode).toBe(202);
+  });
+});
+
+describe('editor media and dev storage', () => {
+  it('returns preview media for the project and saves rig mouth anchors', async () => {
+    const u = await signup(app);
+    const c = (await u.call('POST', '/v1/characters', { name: 'Anchor' })).json().character;
+    const asset = await db.query<{ id: string }>(
+      `INSERT INTO assets (workspace_id, kind, storage_key, mime, origin, license_id, uploaded) VALUES ($1, 'rig_json', 'k', 'application/json', 'ai_generated', 'user_owned', true) RETURNING id`,
+      [u.workspaceId],
+    );
+    const rig = (await db.query<{ id: string }>(
+      `INSERT INTO character_rigs (character_id, version, template, rig_asset_id, views, visemes) VALUES ($1, 1, 'tf_adult_v1', $2, '{front}', '{rest}') RETURNING id`,
+      [c.id, asset.rows[0]!.id],
+    )).rows[0]!.id;
+    await u.call('POST', `/v1/characters/${c.id}/rigs/${rig}/approve`);
+    const p = (await u.call('POST', '/v1/projects', { title: 'M', form: 'short' })).json().project;
+    await u.call('POST', `/v1/projects/${p.id}/lines`, { text: 'Hi', character_id: c.id });
+    const media = (await u.call('GET', `/v1/projects/${p.id}/media`)).json();
+    expect(media.cast).toHaveLength(1);
+    expect(media.cast[0]).toMatchObject({ character_id: c.id, rig_id: rig, body_type: 'man' });
+    const saved = await u.call('PATCH', `/v1/characters/${c.id}/rigs/${rig}/anchors`, { body_mouth: { x: 0.5, y: 0.2, w: 0.08 } });
+    expect(saved.json().rig.anchors.body_mouth).toEqual({ x: 0.5, y: 0.2, w: 0.08 });
+    const other = await signup(app);
+    expect((await other.call('PATCH', `/v1/characters/${c.id}/rigs/${rig}/anchors`, { body_mouth: { x: 0.5, y: 0.2, w: 0.08 } })).statusCode).toBe(404);
+    expect((await other.call('GET', `/v1/projects/${p.id}/media`)).statusCode).toBe(404);
+  });
+
+  it('signs local dev storage URLs and rejects tampered ones', async () => {
+    const { createLocalStorage } = await import('../src/lib/storage.js');
+    const s = createLocalStorage('/tmp/x', 'http://localhost:4000', 'secret');
+    const url = new URL(await s.presignGet('ws/a/b.png'));
+    expect(url.pathname).toBe('/v1/local-files/ws/a/b.png');
+    const q = Object.fromEntries(url.searchParams);
+    expect(s.verify('ws/a/b.png', 'GET', q.exp!, q.sig!)).toBe(true);
+    expect(s.verify('ws/a/c.png', 'GET', q.exp!, q.sig!)).toBe(false);
+    expect(s.verify('ws/a/b.png', 'PUT', q.exp!, q.sig!)).toBe(false);
+    expect(s.verify('ws/a/b.png', 'GET', '1', q.sig!)).toBe(false);
+  });
+});

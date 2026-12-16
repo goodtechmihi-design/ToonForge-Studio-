@@ -15,6 +15,10 @@ import { jobRoutes } from './routes/jobs.js';
 import { billingRoutes } from './routes/billing.js';
 import { assetRoutes } from './routes/assets.js';
 import { voiceRoutes } from './routes/voice.js';
+import { libraryRoutes } from './routes/library.js';
+import { previewRoutes } from './routes/preview.js';
+import { localFileRoutes } from './routes/localFiles.js';
+import type { LocalStorage } from './lib/storage.js';
 
 export interface AppDeps {
   db: Db;
@@ -51,6 +55,9 @@ export async function buildApp(deps: AppDeps, opts: { logger?: boolean } = {}): 
       await v1.register(billingRoutes);
       await v1.register(assetRoutes);
       await v1.register(voiceRoutes);
+      await v1.register(libraryRoutes);
+      await v1.register(previewRoutes);
+      if ('verify' in deps.storage) await v1.register(localFileRoutes, { storage: deps.storage as LocalStorage });
     },
     { prefix: '/v1' },
   );

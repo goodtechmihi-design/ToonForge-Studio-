@@ -250,6 +250,7 @@ export default function RecordPage() {
           <Link href="/home" className="muted">← Studio</Link>
           <h1 style={{ margin: '4px 0 0' }}>{doc.title}: voices</h1>
         </div>
+        <Link className="btn" href={`/projects/${id}/edit`}>Open editor</Link>
         {scenesWithLines.length > 0 && (
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {scenesWithLines.map((s) => (

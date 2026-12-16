@@ -90,7 +90,10 @@ export default function Home() {
               <div style={{ aspectRatio: p.aspect === '9:16' ? '9 / 16' : '16 / 9', maxHeight: 160, background: 'var(--line)', borderRadius: 8, marginBottom: 12 }} aria-hidden />
               <strong>{p.title}</strong>
               <div className="muted" style={{ fontSize: 13 }}>{p.aspect} · edited {new Date(p.updated_at).toLocaleString()}</div>
-              <Link className="btn secondary" style={{ marginTop: 8, display: 'inline-block' }} href={`/projects/${p.id}/record`}>Record voices</Link>
+              <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+                <Link className="btn" href={`/projects/${p.id}/edit`}>Open editor</Link>
+                <Link className="btn secondary" href={`/projects/${p.id}/record`}>Record voices</Link>
+              </div>
             </article>
           ))}
         </div>

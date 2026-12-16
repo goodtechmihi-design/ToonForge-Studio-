@@ -23,7 +23,7 @@ import psycopg
 from PIL import Image
 
 from . import services
-from .figures import cut_figures
+from .figures import crop_mouth, cut_figures
 from .imagegen import ImageRequest
 from .originality import record as record_check
 from .queue import Job
@@ -99,7 +99,8 @@ def build_rig(conn: psycopg.Connection, job: Job) -> dict[str, Any]:
         turnaround = sheet(turnaround_prompt(), 1536, 1024)
         view_pngs = cut_figures(turnaround, len(TURNAROUND_VIEWS))
     if view_pngs is None:
-        raise RigError("the turnaround did not separate into 4 figures; try re-rigging")
+        # Figures touching (e.g. hands) after two tries: fall back to equal columns, as the sheet is drawn evenly spaced.
+        view_pngs = cut_grid(turnaround, len(TURNAROUND_VIEWS), 1)
     verdict = svc.lookalike().check(view_pngs[0], safety_id=job.workspace_id)
     record_check(conn, job.workspace_id, "character", character_id, verdict)
     conn.commit()
@@ -130,7 +131,7 @@ def build_rig(conn: psycopg.Connection, job: Job) -> dict[str, Any]:
     }
     visemes = {
         name: _store(conn, job.workspace_id, f"{base}/visemes/{name}.png", png, "image", "image/png")
-        for name, png in zip(VISEMES, cut_grid(sheets["mouths"], 4, 3))
+        for name, png in zip(VISEMES, [crop_mouth(c) for c in cut_grid(sheets["mouths"], 4, 3)])
     }
     manifest = {
         "format": "toonforge.rig/1",

@@ -6,6 +6,7 @@ import { EXPRESSIONS, RIG_VIEWS, VISEMES } from '@toonforge/shared';
 import { api, ApiError } from '@/lib/api';
 import { AssetImage } from '@/lib/AssetImage';
 import { useJobEvents } from '@/lib/useJobs';
+import { MouthSetter } from '@/lib/MouthSetter';
 
 interface RigSummary { id: string; version: number; rig_asset_id: string; approved_at: string | null }
 interface Manifest { views: Record<string, string>; expressions: Record<string, string>; visemes: Record<string, string> }
@@ -24,10 +25,13 @@ export default function RigReview() {
   const [tab, setTab] = useState<'expressions' | 'mouths'>('expressions');
   const [jobId, setJobId] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [bodyTypeId, setBodyTypeId] = useState('man');
 
   const load = useCallback(async () => {
     const { items } = await api<{ items: RigSummary[] }>(`/characters/${id}/rigs`);
     const latest = items[0] ?? null;
+    const ch = await api<{ character: { body_type: string } }>(`/characters/${id}`);
+    setBodyTypeId(ch.character.body_type);
     setRig(latest);
     if (latest) {
       const { url } = await api<{ url: string }>(`/assets/${latest.rig_asset_id}/url`);
@@ -100,6 +104,12 @@ export default function RigReview() {
             <p className="muted" style={{ fontSize: 14 }}>Re-rig to generate a new version. Earlier versions stay available, and projects keep the version they were made with.</p>
             <button className="btn secondary" onClick={buildRig} disabled={Boolean(jobId)}>Re-rig</button>
             <hr style={{ border: 0, borderTop: '1px solid var(--line)', margin: '16px 0' }} />
+            {manifest.views.front && (manifest.expressions.happy ?? Object.values(manifest.expressions)[0]) && (
+              <>
+                <MouthSetter characterId={id} rigId={rig.id} frontAsset={manifest.views.front} portraitAsset={(manifest.expressions.happy ?? Object.values(manifest.expressions)[0])!} bodyTypeId={bodyTypeId} />
+                <hr style={{ border: 0, borderTop: '1px solid var(--line)', margin: '16px 0' }} />
+              </>
+            )}
             <p style={{ fontSize: 14 }}>Approving locks this look so the character stays the same in every scene and episode.</p>
             <button className="btn" onClick={approve} disabled={Boolean(rig.approved_at)}>{rig.approved_at ? 'Approved' : 'Approve and add to Cast'}</button>
           </aside>

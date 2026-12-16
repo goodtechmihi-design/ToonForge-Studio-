@@ -40,7 +40,7 @@ class Verdict:
 class LookalikeJudge(Protocol):
     name: str
 
-    def check(self, png: bytes, safety_id: str | None = None) -> Verdict: ...
+    def check(self, png: bytes, safety_id: str | None = None, kind: str = "character") -> Verdict: ...
 
 
 def classify(score: float) -> str:
@@ -59,6 +59,18 @@ Reply with JSON only, no other text:
  "reason": <one short sentence>}"""
 
 
+BACKGROUND_JUDGE_PROMPT = """You review cartoon background art for an animation app that only allows original settings.
+Decide whether this image closely recreates a specific, recognisable set or location from an existing TV show, film,
+comic or game (for example a famous cartoon family's living room, couch and wall layout, or a show's signature
+building), or copies that property's distinctive house art style. Generic rooms, streets or parks drawn in a flat
+cartoon style are not a resemblance.
+
+Reply with JSON only, no other text:
+{"score": <0.0 to 1.0, how strongly it resembles a specific existing set or its house style>,
+ "resembles": <name of the closest existing show or location, or null>,
+ "reason": <one short sentence>}"""
+
+
 class OpenAIVisionJudge:
     name = "openai_vision_v1"
 
@@ -70,14 +82,15 @@ class OpenAIVisionJudge:
         self.base_url = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
         self.transport = transport or _http_post
 
-    def check(self, png: bytes, safety_id: str | None = None) -> Verdict:
+    def check(self, png: bytes, safety_id: str | None = None, kind: str = "character") -> Verdict:
+        prompt = BACKGROUND_JUDGE_PROMPT if kind == "background" else JUDGE_PROMPT
         body: dict[str, Any] = {
             "model": self.model,
             "input": [
                 {
                     "role": "user",
                     "content": [
-                        {"type": "input_text", "text": JUDGE_PROMPT},
+                        {"type": "input_text", "text": prompt},
                         {"type": "input_image", "image_url": "data:image/png;base64," + base64.b64encode(png).decode(), "detail": "low"},
                     ],
                 }
@@ -120,7 +133,7 @@ class FakeJudge:
         self.score = score
         self.calls = 0
 
-    def check(self, png: bytes, safety_id: str | None = None) -> Verdict:
+    def check(self, png: bytes, safety_id: str | None = None, kind: str = "character") -> Verdict:
         self.calls += 1
         return Verdict(classify(self.score), self.score, "fake judge", None, self.name)
 
