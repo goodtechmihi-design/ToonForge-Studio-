@@ -11,8 +11,8 @@ Phase 1 is built milestone by milestone (M0 to M6, about 24 weeks in the plan).
 
 | Milestone | What | Status |
 | --- | --- | --- |
-| M0 | Foundations: schema, API, auth, plans and limits, jobs, events, worker, web shell | In progress |
-| M1 | Character creator: describe, basic draw, auto-rig, Rig Review | Not started |
+| M0 | Foundations: schema, API, auth, plans and limits, jobs, events, worker, web shell | Done |
+| M1 | Character creator: describe, basic draw, auto-rig, Rig Review | In review (OpenAI provider; needs a live key test) |
 | M2 | Voice recorder and auto-acting (lip-sync, emotion, gestures) | Not started |
 | M3 | Backgrounds, SFX library, timeline editor | Not started |
 | M4 | Rendering and Stripe billing | Billing API scaffolded; renderer not started |
@@ -48,7 +48,9 @@ pnpm --filter @toonforge/web dev      # http://localhost:3000
 pip install -e './workers[dev]' && toonforge-worker
 ```
 
-Create the MinIO bucket `toonforge-assets` once at http://localhost:9001 (user `toonforge`, password `toonforge-secret`).
+Create the MinIO bucket `toonforge-assets` once at http://localhost:9001 (user `toonforge`, password `toonforge-secret`), and allow GET and PUT from `http://localhost:3000` in its CORS settings (the browser uploads drawings and reads rig manifests directly).
+
+Without an OpenAI key, run the worker with `IMAGE_PROVIDER=fake`: it returns plain coloured test images.
 
 ## Tests
 

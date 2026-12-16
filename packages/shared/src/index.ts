@@ -95,3 +95,4 @@ export const EXPORT_PRESETS = {
   shorts_tiktok_reels: { label: 'Shorts / TikTok / Reels (9:16)', aspect: '9:16' as Aspect, heights: [720, 1080, 2160] },
 } as const;
 export type ExportPreset = keyof typeof EXPORT_PRESETS;
+export * from './rig.js';

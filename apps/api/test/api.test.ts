@@ -171,3 +171,62 @@ describe('exports', () => {
     expect(res.json()).toMatchObject({ code: 'quota_exhausted', remaining: 600, needed: 660 });
   });
 });
+
+describe('assets', () => {
+  it('signs URLs only for the owner workspace', async () => {
+    const a = await signup(app);
+    const b = await signup(app);
+    const asset = await db.query<{ id: string }>(
+      `INSERT INTO assets (workspace_id, kind, storage_key, mime, origin, license_id, uploaded)
+       VALUES ($1, 'image', 'ws/x/a.png', 'image/png', 'ai_generated', 'user_owned', true) RETURNING id`,
+      [a.workspaceId],
+    );
+    const id = asset.rows[0]!.id;
+    const ok = await a.call('GET', `/v1/assets/${id}/url`);
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().url).toContain('ws/x/a.png');
+    expect((await b.call('GET', `/v1/assets/${id}/url`)).statusCode).toBe(404);
+  });
+});
+
+describe('rigs', () => {
+  it('lists rig versions and approving one makes the character ready', async () => {
+    const u = await signup(app);
+    const c = (await u.call('POST', '/v1/characters', { name: 'Rigged' })).json().character;
+    const asset = await db.query<{ id: string }>(
+      `INSERT INTO assets (workspace_id, kind, storage_key, mime, origin, license_id, uploaded)
+       VALUES ($1, 'rig_json', 'k', 'application/json', 'ai_generated', 'user_owned', true) RETURNING id`,
+      [u.workspaceId],
+    );
+    const rig = await db.query<{ id: string }>(
+      `INSERT INTO character_rigs (character_id, version, template, rig_asset_id, views, visemes)
+       VALUES ($1, 1, 'sitcom_biped_v1', $2, '{front}', '{rest}') RETURNING id`,
+      [c.id, asset.rows[0]!.id],
+    );
+    const list = (await u.call('GET', `/v1/characters/${c.id}/rigs`)).json().items;
+    expect(list).toHaveLength(1);
+    const ok = await u.call('POST', `/v1/characters/${c.id}/rigs/${rig.rows[0]!.id}/approve`);
+    expect(ok.statusCode).toBe(200);
+    const after = (await u.call('GET', `/v1/characters/${c.id}`)).json().character;
+    expect(after).toMatchObject({ status: 'ready', current_rig_id: rig.rows[0]!.id });
+  });
+
+  it('refuses to build a rig before an option is picked', async () => {
+    const u = await signup(app);
+    const c = (await u.call('POST', '/v1/characters', { name: 'NoPick' })).json().character;
+    const res = await u.call('POST', `/v1/characters/${c.id}/rig`);
+    expect(res.statusCode).toBe(409);
+  });
+});
+
+describe('body types', () => {
+  it('creates characters of each body type and rejects unknown ones', async () => {
+    const u = await signup(app);
+    const girl = await u.call('POST', '/v1/characters', { name: 'Pip', body_type: 'girl' });
+    expect(girl.json().character.body_type).toBe('girl');
+    const bad = await u.call('POST', '/v1/characters', { name: 'X', body_type: 'dragon' });
+    expect(bad.statusCode).toBe(400);
+    const patched = await u.call('PATCH', `/v1/characters/${girl.json().character.id}`, { body_type: 'teen_girl' });
+    expect(patched.json().character.body_type).toBe('teen_girl');
+  });
+});

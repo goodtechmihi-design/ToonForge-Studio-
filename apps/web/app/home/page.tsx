@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { Entitlements } from '@toonforge/shared';
 import { api, ApiError } from '@/lib/api';
@@ -62,6 +63,7 @@ export default function Home() {
         <div style={{ display: 'flex', gap: 8 }}>
           <button className="btn" onClick={() => create('short')}>New short (9:16)</button>
           <button className="btn secondary" onClick={() => create('long')}>New long (16:9)</button>
+          <Link className="btn secondary" href="/cast">Cast</Link>
         </div>
       </header>
 
