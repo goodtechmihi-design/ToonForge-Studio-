@@ -165,6 +165,16 @@ export const characterRoutes: FastifyPluginAsync = async (app) => {
     return reply.status(202).send({ job });
   });
 
+  app.get<{ Params: { id: string } }>('/characters/:id/rigs', async (req) => {
+    const auth = await requireAuth(db, req);
+    await load(auth.workspaceId, req.params.id);
+    const { rows } = await db.query(
+      'SELECT id, version, template, rig_asset_id, approved_at FROM character_rigs WHERE character_id = $1 ORDER BY version DESC',
+      [req.params.id],
+    );
+    return { items: rows };
+  });
+
   app.get<{ Params: { id: string; rigId: string } }>('/characters/:id/rigs/:rigId', async (req) => {
     const auth = await requireAuth(db, req);
     await load(auth.workspaceId, req.params.id);

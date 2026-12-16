@@ -111,6 +111,9 @@ export default function CharacterStudio() {
               <button className="btn secondary" type="submit" disabled={Boolean(jobId)}>Generate variations</button>
             </form>
           )}
+          {picked && (
+            <p style={{ marginTop: 16 }}><Link className="btn" href={`/cast/${id}/rig`}>Next: build the rig</Link></p>
+          )}
         </section>
       </div>
     </main>

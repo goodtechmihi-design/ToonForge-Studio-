@@ -110,3 +110,44 @@ def test_draw_mode_sends_sketch_as_reference(env):
     run_once(conn, ["char_generate"])
     assert provider.requests[-1].reference_png == b"\x89PNGsketch"
     assert conn.execute("SELECT status FROM character_designs WHERE id = %s", (design,)).fetchone()[0] == "ready"
+
+
+def test_auto_rig_cuts_sheets_into_a_manifest(env):
+    import json
+
+    from toonforge_workers.imagegen.fake import _png
+
+    conn, ws, char, provider, root = env
+    # Fake sheets big enough to cut: 120 x 60.
+    provider.generate = lambda req: (provider.requests.append(req), [_png(120, 60, (200, 100, 50))] * req.n)[1]
+    design = queue_design(conn, ws, char, "a tall lazy dad")
+    conn.execute("DELETE FROM jobs WHERE type = 'char_generate'")
+    conn.commit()
+    services.get().storage.put("opt.png", _png(8, 8, (1, 2, 3)), "image/png")
+    asset = conn.execute(
+        """INSERT INTO assets (workspace_id, kind, storage_key, mime, origin, license_id, uploaded)
+           VALUES (%s, 'image', 'opt.png', 'image/png', 'ai_generated', 'user_owned', true) RETURNING id""",
+        (ws,),
+    ).fetchone()[0]
+    option = conn.execute(
+        "INSERT INTO design_options (design_id, idx, asset_id, selected) VALUES (%s, 0, %s, true) RETURNING id", (design, asset)
+    ).fetchone()[0]
+    conn.execute(
+        "INSERT INTO jobs (workspace_id, type, input, priority) VALUES (%s, 'char_rig', %s, 0)",
+        (ws, Jsonb({"character_id": char, "option_id": str(option)})),
+    )
+    conn.commit()
+    assert run_once(conn, ["char_rig"])
+    rig = conn.execute("SELECT version, rig_asset_id, views FROM character_rigs WHERE character_id = %s", (char,)).fetchone()
+    assert rig[0] == 1 and rig[2] == ["front", "three_quarter", "profile", "back"]
+    key = conn.execute("SELECT storage_key FROM assets WHERE id = %s", (rig[1],)).fetchone()[0]
+    manifest = json.loads((root / key).read_bytes())
+    assert len(manifest["views"]) == 4 and len(manifest["expressions"]) == 9 and len(manifest["visemes"]) == 12
+    from PIL import Image
+    import io
+
+    front_key = conn.execute("SELECT storage_key FROM assets WHERE id = %s", (manifest["views"]["front"],)).fetchone()[0]
+    assert Image.open(io.BytesIO((root / front_key).read_bytes())).size == (30, 60)
+    assert all(r.reference_png for r in provider.requests[-3:])
+    status, thumb = conn.execute("SELECT status, thumbnail_asset_id FROM characters WHERE id = %s", (char,)).fetchone()
+    assert status == "draft" and str(thumb) == manifest["views"]["front"]

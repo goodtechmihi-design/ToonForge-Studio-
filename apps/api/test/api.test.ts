@@ -188,3 +188,33 @@ describe('assets', () => {
     expect((await b.call('GET', `/v1/assets/${id}/url`)).statusCode).toBe(404);
   });
 });
+
+describe('rigs', () => {
+  it('lists rig versions and approving one makes the character ready', async () => {
+    const u = await signup(app);
+    const c = (await u.call('POST', '/v1/characters', { name: 'Rigged' })).json().character;
+    const asset = await db.query<{ id: string }>(
+      `INSERT INTO assets (workspace_id, kind, storage_key, mime, origin, license_id, uploaded)
+       VALUES ($1, 'rig_json', 'k', 'application/json', 'ai_generated', 'user_owned', true) RETURNING id`,
+      [u.workspaceId],
+    );
+    const rig = await db.query<{ id: string }>(
+      `INSERT INTO character_rigs (character_id, version, template, rig_asset_id, views, visemes)
+       VALUES ($1, 1, 'sitcom_biped_v1', $2, '{front}', '{rest}') RETURNING id`,
+      [c.id, asset.rows[0]!.id],
+    );
+    const list = (await u.call('GET', `/v1/characters/${c.id}/rigs`)).json().items;
+    expect(list).toHaveLength(1);
+    const ok = await u.call('POST', `/v1/characters/${c.id}/rigs/${rig.rows[0]!.id}/approve`);
+    expect(ok.statusCode).toBe(200);
+    const after = (await u.call('GET', `/v1/characters/${c.id}`)).json().character;
+    expect(after).toMatchObject({ status: 'ready', current_rig_id: rig.rows[0]!.id });
+  });
+
+  it('refuses to build a rig before an option is picked', async () => {
+    const u = await signup(app);
+    const c = (await u.call('POST', '/v1/characters', { name: 'NoPick' })).json().character;
+    const res = await u.call('POST', `/v1/characters/${c.id}/rig`);
+    expect(res.statusCode).toBe(409);
+  });
+});
