@@ -12,8 +12,8 @@ Phase 1 is built milestone by milestone (M0 to M6, about 24 weeks in the plan).
 | Milestone | What | Status |
 | --- | --- | --- |
 | M0 | Foundations: schema, API, auth, plans and limits, jobs, events, worker, web shell | Done |
-| M1 | Character creator: describe, basic draw, auto-rig, Rig Review | In review (OpenAI provider; needs a live key test) |
-| M2 | Voice recorder and auto-acting (lip-sync, emotion, gestures) | Not started |
+| M1 | Character creator: describe, basic draw, auto-rig, Rig Review | Done (live-tested on all 8 body types) |
+| M2 | Voice recorder and auto-acting (lip-sync, emotion, gestures) | In review (needs a live Whisper test) |
 | M3 | Backgrounds, SFX library, timeline editor | Not started |
 | M4 | Rendering and Stripe billing | Billing API scaffolded; renderer not started |
 | M5 | Onboarding, accessibility, moderation | Not started |
@@ -35,7 +35,7 @@ db/seed         Idempotent reference data (plans, licences)
 
 ## Run it locally
 
-Needs Node 22, pnpm 10, Python 3.11+ and Docker.
+Needs Node 22, pnpm 10, Python 3.11+, Docker and FFmpeg (with librubberband, as in the Debian and Ubuntu packages).
 
 ```bash
 cp .env.example .env            # then export the variables, or use direnv
@@ -51,6 +51,19 @@ pip install -e './workers[dev]' && toonforge-worker
 Create the MinIO bucket `toonforge-assets` once at http://localhost:9001 (user `toonforge`, password `toonforge-secret`), and allow GET and PUT from `http://localhost:3000` in its CORS settings (the browser uploads drawings and reads rig manifests directly).
 
 Without an OpenAI key, run the worker with `IMAGE_PROVIDER=fake`: it returns plain coloured test images.
+Speech timing then comes from `TRANSCRIBER=script`, which spreads the script line across the voiced part of the
+take; with a key, `TRANSCRIBER=openai` uses Whisper word timestamps.
+
+## Voice and auto-acting (M2)
+
+Record or upload a take per script line on **Record voices**. The worker cleans it up (high/low pass, FFT noise
+reduction, the chosen voice preset, EBU R128 loudness), gets word timings, and builds a
+`toonforge.performance/1` timeline for the character's rig: mouth shapes from the words' phonemes (CMU
+pronouncing dictionary, 12 mouth shapes), a face expression from the line's direction or the voice's energy,
+pitch range and pace, gestures on emphasis peaks, head moves that follow pitch, blinks and breathing. Acting
+intensity runs from subtle to extreme. **Add reactions** lays a scene's lines out on its dialogue track and gives
+the other characters looks, nods, laughs, flinches and eye-rolls. Voice presets change the creator's own voice;
+there is no voice cloning, and directions asking for an impression of a real person are blocked.
 
 ## Tests
 

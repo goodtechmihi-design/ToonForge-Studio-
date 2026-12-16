@@ -30,6 +30,7 @@ jobs:
       - run: pnpm --filter @toonforge/api test
       - run: pnpm --filter @toonforge/web test
       - run: pnpm --filter @toonforge/web build
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - run: pip install -e './workers[dev]'

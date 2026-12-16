@@ -12,7 +12,7 @@ from typing import Any, Callable
 import psycopg
 
 from .queue import Job
-from . import characters, rigging
+from . import characters, rigging, voice
 
 
 class NotAvailableYet(Exception):
@@ -63,9 +63,9 @@ HANDLERS: dict[str, Handler] = {
     "char_generate": characters.generate,
     "char_rig": rigging.build_rig,
     "bg_generate": _not_yet("M3"),
-    "audio_clean": _not_yet("M2"),
-    "perform": _not_yet("M2"),
-    "reactions": _not_yet("M2"),
+    "audio_clean": voice.audio_clean,
+    "perform": voice.perform,
+    "reactions": voice.reactions,
     "sfx_suggest": _not_yet("M3"),
     "render": _not_yet("M4"),
 }
@@ -92,6 +92,10 @@ def on_final_failure(conn: psycopg.Connection, job: Job) -> None:
             "UPDATE characters SET status = 'failed', updated_at = now() WHERE id = %s AND status = 'rigging'",
             (job.input.get("character_id"),),
         )
+    elif job.type == "audio_clean":
+        conn.execute("UPDATE recordings SET status = 'failed' WHERE id = %s", (job.input.get("recording_id"),))
+    elif job.type == "perform":
+        conn.execute("UPDATE performances SET status = 'failed' WHERE id = %s", (job.input.get("performance_id"),))
     elif job.type == "char_generate":
         conn.execute("UPDATE character_designs SET status = 'failed' WHERE id = %s", (job.input.get("design_id"),))
     conn.commit()

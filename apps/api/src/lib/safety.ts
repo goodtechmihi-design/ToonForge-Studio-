@@ -21,6 +21,10 @@ const VOICE_CLONE_PATTERNS = [
   /\b(sound|sounds|sounding|voice|voiced)\s+(exactly\s+)?like\s+[A-Z][a-z]+\s+[A-Z][a-z]+/,
   /\bimpersonat(e|ion|ing)\b/i,
   /\bclone\s+(the\s+)?voice\s+of\b/i,
+  // Acting directions: "in the voice of Jane Doe", "a Jane Doe impression", "impression of ..."
+  /\b(voice|accent)\s+of\s+[A-Z][a-z]+\s+[A-Z][a-z]+/,
+  /\bimpression\s+of\b/i,
+  /\b[A-Z][a-z]+\s+[A-Z][a-z]+\s+(impression|voice)\b/,
 ];
 
 const STYLE_IMITATION = /\b(in the style of|looks? like|lookalike|look-alike|ripoff|rip-off|knock-?off)\b/i;
