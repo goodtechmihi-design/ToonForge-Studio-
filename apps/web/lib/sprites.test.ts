@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { knockOutBackground } from './sprites';
+import { knockOutBackground } from '@toonforge/shared';
 
 function img(w: number, h: number, fill: [number, number, number]) {
   const d = new Uint8ClampedArray(w * h * 4);

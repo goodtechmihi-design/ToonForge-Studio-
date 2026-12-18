@@ -67,7 +67,6 @@ HANDLERS: dict[str, Handler] = {
     "perform": voice.perform,
     "reactions": voice.reactions,
     "sfx_suggest": sfx_suggest.sfx_suggest,
-    "render": _not_yet("M4"),
 }
 
 
@@ -75,7 +74,7 @@ def on_final_failure(conn: psycopg.Connection, job: Job) -> None:
     """Side effects when a job fails for good: refund exports, reset statuses."""
     if job.type == "render":
         row = conn.execute(
-            "UPDATE exports SET status = 'failed' WHERE job_id = %s AND status <> 'failed' RETURNING id, seconds_charged",
+            "UPDATE exports SET status = 'failed' WHERE job_id = %s AND status IN ('queued','rendering') RETURNING id, seconds_charged",
             (job.id,),
         ).fetchone()
         if row:
@@ -84,7 +83,8 @@ def on_final_failure(conn: psycopg.Connection, job: Job) -> None:
             conn.execute(
                 """INSERT INTO usage_ledger (workspace_id, meter, delta, reason, ref_id, period_start)
                    SELECT workspace_id, 'export_seconds', %s, 'refund_failed_render', ref_id, period_start
-                     FROM usage_ledger WHERE ref_id = %s AND reason = 'export' LIMIT 1""",
+                     FROM usage_ledger WHERE ref_id = %s AND reason = 'export' LIMIT 1
+                   ON CONFLICT (ref_id) WHERE reason = 'refund_failed_render' DO NOTHING""",
                 (seconds, export_id),
             )
     elif job.type == "char_rig":

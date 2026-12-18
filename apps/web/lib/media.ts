@@ -1,7 +1,7 @@
 'use client';
 import type { SpriteMeta } from '@toonforge/shared';
 import { api } from './api';
-import { knockOutBackground } from './sprites';
+import { knockOutBackground } from '@toonforge/shared';
 
 export interface LoadedImage { bitmap: CanvasImageSource; meta: SpriteMeta; pixels: ImageData | null }
 

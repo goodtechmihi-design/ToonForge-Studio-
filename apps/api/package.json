@@ -9,6 +9,7 @@
     "start": "node dist/server.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "db:migrate": "tsx src/migrate.ts",
+    "stripe:setup": "tsx src/stripeSetup.ts",
     "test": "vitest run"
   },
   "dependencies": {
